@@ -503,10 +503,13 @@ class RSL_Database {
         if (method_exists('RSL_Avatars', 'backfill')) {
             RSL_Avatars::backfill();
         }
-        // Schema 15 (0.24.0): a night already published when the fixtures emails arrive is recorded
-        // as emailed, quietly, so nothing is sent for it (later changes to it email as changes).
-        if (method_exists('RSL_Fixture_Mail', 'baseline')) {
+        // Once only (schema 15, 0.24.0): a night already published when the fixtures emails arrive is
+        // recorded as emailed, quietly, so nothing is sent for it (later changes to it email as
+        // changes). Never again on a later upgrade: a night published under 0.24.0 has no state
+        // until its first run, and settling it then would mean nobody is ever emailed about it.
+        if (method_exists('RSL_Fixture_Mail', 'baseline') && !get_option('rsl_fx_baseline_15')) {
             RSL_Fixture_Mail::baseline();
+            update_option('rsl_fx_baseline_15', 1, false);
         }
     }
 }

@@ -48,49 +48,59 @@ over the limit) goes to every player, as anyone on the team can pay.
   from the final fixtures.
 - After the emails were made, only teams whose games changed hear again,
   with what they had before.
-- Unpublish after that and the night's emails not yet sent are taken out
-  of the queue straight away (a few may go before that happens). Still
-  unpublished an hour later, the players already emailed are told the
-  fixtures are being changed; that email promises nothing more. Published
-  again, those whose games are the same are told nothing changed, the rest
-  get the change.
+- Unpublish after that and the night's emails not yet sent, the ref jobs
+  emails included, are taken out of the queue there and then (a few may go
+  if a send is under way). Still unpublished an hour later, the players
+  already emailed are told the fixtures are being changed; that email
+  promises nothing more. Published again, those whose games are the same
+  are told nothing changed, the rest get the change, and the ref jobs
+  emails that were taken out go again (nobody gets a second one).
 - A night made a bye in Courts & Nights after its emails went: 5 minutes
   later the teams already emailed are told it's off (with the night's note).
-  A night removed from the season's dates: the same, at the next run. A
-  night called off after it started: nothing is sent.
+  A night still to come removed from the season's dates: the same, at the
+  next run. A night called off after it started: nothing more is sent, and
+  its emails not yet sent are taken out of the queue.
 - Someone who joins a team after its email went gets that night's email a
   couple of minutes later. A team approved, added or placed after the night
   was published gets the joined after the draw email.
 - The Fixtures screen's Publish and Unpublish notices say when the emails
   are made and what an unpublish does; a line under each night's heading
-  says how many people were emailed, how many emails have gone and when the
-  last change was emailed. When another regular night of the season is
-  published and not started, the Publish notice says each player gets an
-  email for each night.
+  says how many emails were made for how many people (after a change some
+  have two), how many have gone and when the last change was emailed. When
+  another regular night of the season is published and not started, the
+  Publish notice says each player gets an email for each night.
 
 **Can't make it.** When a captain presses Can't make it, the other team is
 emailed that the game is off and that it isn't charged for it, after a
 take-back window: 5 minutes, or 1 minute when the night starts within 6
-hours (never inside the 15 minutes after Publish). The team that pressed is
-emailed that it can't play, with the late fee when there is one; the
-captain's copy says how to take it back. Pressing We can make it after all
-within the window sends nothing; after it, both teams are told the game is
-back on (the late fee off, the game fees back on). The league contacts'
-email, the team page's confirm and the flash say who will be emailed and
-when, never that it has happened. To give the other team another game, the
-league unpublishes, changes the night and publishes again: both teams get
-the change, and the team that pulled out is told it has no game because it
+hours (never inside the 15 minutes after Publish). Nothing about the night
+is decided before the window ends, whatever else happens meanwhile (a
+player joining a team, a game added). The team that pressed is emailed
+that it can't play, with the late fee when there is one; the captain's
+copy says how to take it back. Pressing We can make it after all within
+the window sends nothing; after it, both teams are told the game is back
+on (the late fee off, the game fees back on). The league contacts' email,
+the team page's confirm and the flash say who will be emailed and when,
+never that it has happened; on a night that has started before its first
+emails went, they promise no email and the notice keeps its old line. The
+confirm names the night by its date whether these emails are on or off.
+The game off email says another game for the team would be emailed only
+while the night hasn't started (a game added close to the start is
+decided before it). To give the other team another game, the league
+unpublishes, changes the night and publishes again: both teams get the
+change, and the team that pulled out is told it has no game because it
 pulled out, never that it sits out. Publishing is refused while a game was
 drawn after a team's live can't-make-it. Nothing is sent about a game that
 has started.
 
 **Ref jobs.** When a night is published, every approved referee and every
-court supervisor gets one email with the players' emails: the games without
-a ref, by venue, and the venues without a supervisor, or that nothing they
-can claim is open. The Ref Jobs page shows the current season only, so a
-night in another season waits until that season is made current (Social
-League → Teams); the Publish notice says so. A republish doesn't send it
-again.
+court supervisor gets one email, sent with the players' weekly emails: the
+games without a ref, by venue, and the venues without a supervisor, or that
+nothing they can claim is open. The Ref Jobs page shows the current season
+only, so a night in another season waits until that season is made current
+(Social League → Teams); the Publish notice says so. A republish doesn't
+send it again to anyone it went to. Switched off while it waits for its
+season, it is never sent for that night.
 
 **Turning emails off.** The league page has an Emails box (its address
 ends `#rsl-emails`; every weekly email links to it). A player can untick
@@ -111,7 +121,10 @@ own address only, one email per preview). A box left empty uses the
 built-in wording, and wording saved the same as the built-in is stored as
 empty, so later improvements reach it. A placeholder an email can't fill is
 refused with a sentence saying so ("{opponnent} isn't something the One
-game email can fill in."). Three switches: weekly fixtures emails,
+game email can fill in."), and so is anything that isn't plain text,
+whatever saves it. A line's card names every placeholder it is part of and
+every email it reaches (a game line is in the list of games, the games
+still on in Game off and what a team had before a change). Three switches: weekly fixtures emails,
 can't-make-it emails and ref jobs emails. Switching one off stops it from
 then on; switching it back on doesn't send what was missed. The league's
 other emails (free agents, placement, invites, approvals and the league
@@ -121,25 +134,37 @@ contacts' can't-make-it notice) aren't editable there yet.
 what a team was told go first, then captains' copies and the league's other
 emails, then players' weekly emails and ref jobs. A send run takes up to 20
 seconds and comes back 30 seconds later while mail waits, and one WP-cron
-request gives this plugin's mail work 20 seconds in all. About 400 emails
-go for a night of 40 teams; Google Workspace allows about 2,000 a day, so
-publish one night at a time (three nights at once is about 1,200). Live has
-no server cron: WP-cron runs only on page views the page cache doesn't
-answer, so on a quiet evening a can't-make-it email can wait for the next
-one. A server cron calling `wp-cron.php` every few minutes removes the
-wait; that is a hosting step, not code.
+request gives this plugin's mail work 20 seconds in all. Two failed sends
+in a row stop the run and nothing is tried for 2 minutes (4, 8 and so on
+while it keeps failing, at most an hour; a send that works ends it), so a
+short mail outage costs each waiting email one try, not all three. About
+400 emails go for a night of 40 teams, and the site's mail service has a
+daily sending limit, so publish one night at a time. If the host has no
+server cron, WP-cron runs only on uncached page views, so on a quiet
+evening a can't-make-it email can wait for the next one; a server cron
+calling `wp-cron.php` every few minutes removes the wait.
+
+**Team names and first names.** A team's name goes into other teams'
+emails, which link every web address, so a name can't hold one (`://` or
+`www.`) or start with `#` or `>` (a heading or a note box in the club
+look); applying, Add a team, a rename and placement's new teams all refuse
+it with a sentence. A first name that looks like an address is never used:
+the greeting says Hi Player, and the captain's not-cleared list counts them.
 
 **Page caches.** Each run that records new emails fires
 `do_action('rsl_fixtures_out', $night_id)`, for a site snippet to purge
 cached pages. Until a cache refreshes, a logged-out visitor can see the old
 fixtures.
 
-**Staging.** A copy imported from live carries live's queued nights and
-would make their emails. Keep WP Mail SMTP's do-not-send on there.
+**A copy of the site.** A copy imported from live carries live's queued
+nights and would make their emails: stop its outgoing mail before
+importing.
 
-Version notes: schema 15 adds `outbox.priority`. On update, every night
-already published is recorded as emailed, quietly, so nothing is sent
-about it; a later change to it is emailed as a change. Dev: the classes are
+Version notes: schema 15 adds `outbox.priority`. On that update, and only
+then, every night already published is recorded as emailed, quietly, so
+nothing is sent about it; a later change to it is emailed as a change. A
+night published after the update is never caught by it, even before its
+first emails. Dev: the classes are
 `RSL_Fixture_Mail` (the runs), `RSL_Mail_Texts` (the wording) and
 `RSL_Admin_Emails` (the screen); the player's choices are user meta
 (`rsl_mail_weekly_off`, `rsl_mail_jobs_off`). Tests:

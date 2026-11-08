@@ -602,8 +602,8 @@ class RSL_Rego {
      * The fixtures emails' rego line (0.24.0): array(kind, words). The season rego is on sale while
      * the season is open for sign-up (the league page's own rule, rego_pay_needed(): once the next
      * season's window opens, the season being played drops out of that list and only the yearly
-     * rego can be bought). Words: "$15 for 2026 Post-season or $40 for a year", "$15 for 2026
-     * Post-season", "$40 for 12 months", or '' for none.
+     * rego can be bought). Words: "$15 for 2026 Post-season or $40 for 12 months", "$15 for 2026
+     * Post-season", "$40 for 12 months", or '' for none (the yearly rego always "12 months").
      */
     public static function offer_for($season) {
         $season_id = self::season_product_id();
@@ -613,7 +613,7 @@ class RSL_Rego {
         $label = RSL_Seasons::short_label($season);
         switch ($kind) {
             case 'both':
-                $words = self::price_label('season') . ' for ' . $label . ' or ' . self::price_label() . ' for a year';
+                $words = self::price_label('season') . ' for ' . $label . ' or ' . self::price_label() . ' for 12 months';
                 break;
             case 'season':
                 $words = self::price_label('season') . ' for ' . $label;

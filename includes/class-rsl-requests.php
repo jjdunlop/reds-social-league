@@ -46,7 +46,7 @@ class RSL_Requests {
         }
         $published = RSL_Fixtures::is_published($night);
         if (in_array($type, array('off', 'double'), true) && $published) {
-            return new WP_Error('rsl_published', 'This week\'s fixtures are already out. If you can\'t make it, use "Can\'t make it" instead.');
+            return new WP_Error('rsl_published', 'That night\'s fixtures are already out. If you can\'t make it, use "Can\'t make it" instead.');
         }
         // A "can't make it" (and any late fee) stays until it's withdrawn properly — a week-off request can't replace it.
         $already = self::for_night($night->id, 'cant_make', array('active', 'handled'));
@@ -98,7 +98,7 @@ class RSL_Requests {
         }
         $night = RSL_Courts::get_night($req->night_id);
         if ($req->type !== 'cant_make' && $night && RSL_Fixtures::is_published($night)) {
-            return new WP_Error('rsl_published', 'This week\'s fixtures are already out, so the request can\'t be changed now.');
+            return new WP_Error('rsl_published', 'That night\'s fixtures are already out, so the request can\'t be changed now.');
         }
         if ($req->type === 'cant_make' && !$admin && $night) {
             $start = RSL_Officials::night_start($night);

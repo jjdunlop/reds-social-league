@@ -7,7 +7,9 @@
  * (a second connection holding it: drain() sends nothing and schedules the
  * send run 30 s on, withdraw_unsent() gives up), the lock's site hash, the
  * drain's time budget, withdraw_unsent() and keys_like(), the letter's
- * greeting and sign-off, run_outbox() up to RUN_MAX.
+ * greeting and sign-off, run_outbox() up to RUN_MAX; an outage (two failed
+ * sends in a row stop the drain, nothing is tried during the wait, each
+ * later outage waits twice as long, only the rows tried lose attempts).
  *
  *   wp eval-file dev/tests/test-mail.php
  *
@@ -34,6 +36,8 @@ $mine = function () use ($wpdb, $table, $to) {
 $set_aside = '2999-01-01 00:00:00';
 $others = array();
 $saved_settings = get_option(RSL_Payments::SETTINGS_OPTION, '__unset__');
+$saved_backoff = get_option(RSL_Mail::BACKOFF_OPTION, '__unset__'); // an outage wait on this copy is set aside too
+delete_option(RSL_Mail::BACKOFF_OPTION);
 $contact = "rslmail-contact-$suffix@example.test";
 $sent_to = array();
 $ok = function ($return, $atts) use (&$sent_to) { $sent_to[] = $atts['subject']; return true; };
@@ -69,12 +73,26 @@ try {
     $check('another run is scheduled while mail waits', (bool) wp_next_scheduled(RSL_Mail::SEND_HOOK));
 
     add_filter('pre_wp_mail', $no, 10, 2);
-    for ($i = 0; $i < RSL_Mail::MAX_ATTEMPTS; $i++) {
+    $waiting = count(array_filter($mine(), function ($r) { return $r->sent_at === null; }));
+    $res = RSL_Mail::drain();
+    $b1 = RSL_Mail::backoff();
+    $tried = count(array_filter($mine(), function ($r) { return $r->sent_at === null && intval($r->attempts) > 0; }));
+    $check('an outage: two failed sends in a row stop the drain, and the wait starts (2 minutes)', $res === array(0, 2) && $tried === 2 && $waiting > 2
+        && $b1['n'] === 1 && abs($b1['until'] - (time() + RSL_Mail::BACKOFF_FIRST)) <= 5, json_encode(array($res, $b1, $tried)));
+    $check('...during the wait no drain tries anything', RSL_Mail::drain() === array(0, 0)
+        && count(array_filter($mine(), function ($r) { return $r->sent_at === null && intval($r->attempts) > 0; })) === 2);
+    for ($i = 1; $i < RSL_Mail::MAX_ATTEMPTS; $i++) {
+        update_option(RSL_Mail::BACKOFF_OPTION, array('until' => time() - 1, 'n' => RSL_Mail::backoff()['n']), false); // the wait over
         RSL_Mail::drain();
     }
+    $b3 = RSL_Mail::backoff();
     remove_filter('pre_wp_mail', $no, 10);
-    $failed_rows = array_filter($mine(), function ($r) { return $r->sent_at === null; });
-    $check('failures are retried, then given up', $failed_rows && !array_filter($failed_rows, function ($r) { return intval($r->attempts) < RSL_Mail::MAX_ATTEMPTS || $r->last_error === ''; }));
+    $check('...each later outage waits twice as long', $b3['n'] === RSL_Mail::MAX_ATTEMPTS && abs($b3['until'] - (time() + 4 * RSL_Mail::BACKOFF_FIRST)) <= 5, json_encode($b3));
+    $failed_rows = array_filter($mine(), function ($r) { return $r->sent_at === null && intval($r->attempts) > 0; });
+    $check('failures are retried, then given up: only the two rows tried each time, the rest untouched', count($failed_rows) === 2
+        && !array_filter($failed_rows, function ($r) { return intval($r->attempts) < RSL_Mail::MAX_ATTEMPTS || $r->last_error === ''; })
+        && count(array_filter($mine(), function ($r) { return $r->sent_at === null && intval($r->attempts) === 0; })) === $waiting - 2);
+    delete_option(RSL_Mail::BACKOFF_OPTION);
     $check('counts show them as failed', RSL_Mail::counts()['failed'] >= count($failed_rows));
     $check('the failed list shows them', count(RSL_Mail::failed(50)) >= count($failed_rows));
     $check('retry puts them back in the queue', RSL_Mail::retry_failed() >= count($failed_rows));
@@ -313,6 +331,11 @@ try {
         delete_option(RSL_Payments::SETTINGS_OPTION);
     } else {
         update_option(RSL_Payments::SETTINGS_OPTION, $saved_settings);
+    }
+    if ($saved_backoff === '__unset__') {
+        delete_option(RSL_Mail::BACKOFF_OPTION);
+    } else {
+        update_option(RSL_Mail::BACKOFF_OPTION, $saved_backoff, false);
     }
     $wpdb->query($wpdb->prepare("DELETE FROM $table WHERE to_email IN (%s, %s)", $to, $contact));
     if ($others) {

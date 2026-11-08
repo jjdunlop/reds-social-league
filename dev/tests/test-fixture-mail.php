@@ -32,7 +32,13 @@
  * after the emails, a night removed and a renumbering, ref jobs (who gets which lines, nothing
  * open, a republish, a season that isn't current and the catch-up), the switches, the hold and
  * its release, the catch-up and pruning, the time budget (also under WP-cron), baseline(), and
- * a night that has started (nothing, and called off).
+ * a night that has started (nothing, and called off). Review fixes: the take-back window held
+ * against a sooner run, the unpublish withdrawing at once (a ref jobs email withdrawn goes again),
+ * a waiting ref jobs email switched off, baseline() never settling a night still to be emailed,
+ * called off withdrawing an unsent row, a started night with no state promising nothing, the team
+ * name rule and an address as a first name, the game lines' builds, the plural no-late-fee line,
+ * Left out for owing with nothing owed, and another game promised only before the start. The
+ * sign-up season is pinned to the copy's own, so the rego checks read the same on every copy.
  *
  *   wp eval-file dev/tests/test-fixture-mail.php
  *   php dev/tests/test-fixture-mail.php        (standalone: the pure part only)
@@ -297,6 +303,13 @@ foreach (RSL_Mail_Texts::emails() as $k => $e) {
     }
 }
 $check('every built-in email and line passes problems() with its own lists; every placeholder is described; every line placeholder has lines', !$bad, implode('; ', $bad));
+$src = RSL_Mail_Texts::line_sources();
+$check('the game lines: every value they build leads to them ({still_on}, {also_off}, {was}), and each is listed where it is really used',
+    in_array('game_line', $src['still_on'], true) && in_array('game_line_off', $src['also_off'], true) && in_array('game_line', $src['was'], true)
+    && in_array('was_no_game', $src['was'], true) && RSL_Mail_Texts::builds('money_owing') === array('money_line')
+    && in_array('cm_game_off', RSL_Mail_Texts::used_in('game_line'), true) && in_array('cm_game_off', RSL_Mail_Texts::used_in('game_line_off'), true)
+    && in_array('fx_changed', RSL_Mail_Texts::used_in('game_line_pulled'), true) && !in_array('fx_double', RSL_Mail_Texts::used_in('game_line_off'), true)
+    && in_array('fx_double', RSL_Mail_Texts::used_in('game_line'), true), json_encode(array(RSL_Mail_Texts::used_in('game_line'), RSL_Mail_Texts::used_in('game_line_off'))));
 
 if ($standalone) {
     echo $fails ? "$fails FAILED\n" : "ALL PASSED\n";
@@ -311,10 +324,15 @@ $season = '2098-mid1';
 $outbox = RSL_Database::table('outbox');
 $today = current_time('Y-m-d');
 $saved = array();
-foreach (array(RSL_Seasons::CURRENT_OPTION, RSL_Payments::SETTINGS_OPTION, RSL_Payments::PRODUCT_OPTION, RSL_Rego::PRODUCT_OPTION, RSL_Rego::SEASON_PRODUCT_OPTION,
-    RSL_Mail_Texts::SWITCH_OPTION, RSL_Mail_Texts::TEXT_OPTION) as $opt) {
+foreach (array(RSL_Seasons::CURRENT_OPTION, RSL_Seasons::SIGNUP_OPTION, RSL_Payments::SETTINGS_OPTION, RSL_Payments::PRODUCT_OPTION, RSL_Rego::PRODUCT_OPTION,
+    RSL_Rego::SEASON_PRODUCT_OPTION, RSL_Mail_Texts::SWITCH_OPTION, RSL_Mail_Texts::TEXT_OPTION) as $opt) {
     $saved[$opt] = get_option($opt, '__unset__');
 }
+// The sign-up season pinned to the copy's own (taken before the test's season is made current), so
+// the test's season is never open for sign-up because the copy has no pin: the rego line's checks
+// then read the same on every copy.
+$signup_pin = RSL_Seasons::signup();
+$signup_pin = $signup_pin === $season ? '2097-post' : $signup_pin;
 $users = array();
 $night_ids = array();
 $extra_nights = array();
@@ -328,6 +346,7 @@ $server_time = isset($_SERVER['REQUEST_TIME_FLOAT']) ? $_SERVER['REQUEST_TIME_FL
 try {
 
 // --- Setup -----------------------------------------------------------------------------------
+RSL_Seasons::set_signup($signup_pin);
 update_option(RSL_Seasons::CURRENT_OPTION, $season);
 RSL_Payments::save_settings(array('game_fee' => 75, 'max_owing' => 75, 'free_cancel_hours' => 0));
 update_option(RSL_Payments::PRODUCT_OPTION, 0);                 // no online top-up: "pay the league directly"
@@ -373,11 +392,29 @@ foreach ($names as $k => $name) {
     }
     $T[$k] = $t;
 }
+// A team's name and a first name go into other teams' and the captain's emails, whose club look links
+// every web address and makes a line starting with # or > a heading or a note box: never allowed.
+$bad_names = array();
+foreach (array("Smash https://bit.ly/x $suffix", "Visit www.example.com $suffix", "## Big $suffix", "> Note $suffix") as $bad) {
+    $r = RSL_Teams::create($season, array('name' => $bad, 'division' => 'ranked', 'level' => 'solid'));
+    if (!is_wp_error($r) || $r->get_error_code() !== 'rsl_name') {
+        $bad_names[] = $bad;
+    }
+}
+$renamed = RSL_Teams::update($T['A']->id, array('name' => "Aces http://x.example $suffix"));
+$check('a team name with a web address, or starting with # or >, is refused (create and rename) with a sentence; an ordinary one is fine',
+    !$bad_names && is_wp_error($renamed) && $renamed->get_error_message() === 'A team name can\'t hold a web address.'
+    && RSL_Teams::name_problem('## Big') === 'A team name can\'t start with # or >.' && RSL_Teams::name_problem('Block Party') === ''
+    && RSL_Teams::get($T['A']->id)->name === $names['A'] . ' ' . $suffix, implode(', ', $bad_names));
 $cap = array();
 foreach ($T as $k => $t) {
     $cap[$k] = $mk('cap' . strtolower($k), $firsts_by[$k]);
     RSL_Teams::add_member($t->id, $cap[$k], 'captain');
 }
+$url_name = $mk('urlname', 'Placeholder');
+update_user_meta($url_name, 'first_name', 'https://evil.example/pay');
+$check('a first name that is a web address is never used (the greeting and the captain\'s list fall back)', RSL_Free_Agents::first_name($url_name) === 'Player'
+    && RSL_Free_Agents::first_name($url_name, '') === '');
 $p = array();
 foreach (array('A1' => 'Marlowe', 'A2' => 'Nerysa', 'A3' => 'Orrinel', 'A4' => 'Pellam', 'B1' => 'Ravika', 'E1' => 'Sunniva', 'H1' => 'Tamsyn', 'J1' => 'Vesnaya') as $k => $first) {
     $p[$k] = $mk('p' . strtolower($k), $first);
@@ -575,8 +612,8 @@ foreach ($rows('fx:' . $N0->id . ':') as $r) {
     $who[explode(':', $r->dedupe)[4]] = true;
 }
 $line = RSL_Fixture_Mail::status_line(RSL_Courts::get_night($N0->id));
-$check('the Fixtures screen\'s line after the run: how many people were emailed and how many have gone, no change yet',
-    $line === 'Emailed ' . count($who) . ' people about this night (0 sent so far).', $line);
+$check('the Fixtures screen\'s line after the run: how many emails to how many people, how many have gone, no change yet',
+    $line === 'Emails about this night: ' . $count('fx:' . $N0->id . ':') . ' to ' . count($who) . ' people, 0 sent so far.', $line);
 $check('the asks due is cleared after the run', RSL_Fixture_Mail::ask($N0->id)['due'] === 0);
 
 // --- 12. Every kind ---------------------------------------------------------------------------
@@ -630,7 +667,7 @@ $offer_none = RSL_Rego::offer_for($season);
 update_option(RSL_Rego::PRODUCT_OPTION, 999999990);
 update_option(RSL_Rego::SEASON_PRODUCT_OPTION, 999999991);
 $check('offer_for: the season only while it is open for sign-up; the yearly rego; nothing on sale', $offer === array('kind' => 'year', 'words' => '$40 for 12 months')
-    && $offer_open === array('kind' => 'both', 'words' => '$15 for ' . RSL_Seasons::short_label($season) . ' or $40 for a year')
+    && $offer_open === array('kind' => 'both', 'words' => '$15 for ' . RSL_Seasons::short_label($season) . ' or $40 for 12 months')
     && $offer_year['kind'] === 'year' && $offer_none === array('kind' => 'none', 'words' => ''), json_encode(array($offer, $offer_open, $offer_none)));
 $c = RSL_Fixture_Mail::sample_context('fx_game', 'player');
 $c['rego'] = 'rego_none';
@@ -664,6 +701,23 @@ $c['night']['type'] = 'finals';
 $cf = RSL_Fixture_Mail::compose('fx_game', $c)['body'];
 $check('cut-off: passed (the captain); finals', strpos($cp, 'Tell the league on your team page now. The free cut-off has passed') !== false
     && strpos($cf, 'Can\'t make it? Tell the league straight away. The team page\'s Can\'t make it button doesn\'t work for finals.') !== false);
+$c = RSL_Fixture_Mail::sample_context('fx_owing', 'player');
+$c['money']['balance'] = 0;
+$o3 = RSL_Fixture_Mail::compose('fx_owing', $c)['body'];
+$check('left out for owing, owing nothing now: no line on how to pay', strpos($o3, 'pay the league directly') === false && strpos($o3, 'can pay on the team page') === false
+    && strpos($o3, 'within the limit now') !== false, $o3);
+$c = RSL_Fixture_Mail::sample_context('cm_game_off', 'one');
+$g_off = RSL_Fixture_Mail::compose('cm_game_off', $c)['body'];
+$c['started'] = true;
+$g_started = RSL_Fixture_Mail::compose('cm_game_off', $c)['body'];
+$check('game off: another game is promised only before the night starts (after that only can\'t-make-it emails go)',
+    strpos($g_off, 'in the fixtures before the night starts, you\'ll get an email about it.') !== false && strpos($g_started, 'another game') === false, $g_started);
+$c = RSL_Fixture_Mail::sample_context('cm_pulled_out', 'player');
+$c['games'][] = array_merge($c['games'][0], array('start' => '20:00', 'court_id' => 4, 'court' => 'Court 4', 'opp' => 3, 'opp_name' => 'Set Point'));
+$c['version']['late_fee'] = 0;
+$c['version']['told'] = array();
+$both_out = RSL_Fixture_Mail::compose('cm_pulled_out', $c)['body'];
+$check('a late pull-out of two games both already off: the other teams (plural) were out first', strpos($both_out, 'The other teams had already pulled out, so there\'s no late fee.') !== false, $both_out);
 
 // --- 22. A late joiner ------------------------------------------------------------------------
 $p['A5'] = $mk('pa5', 'Brennick');
@@ -720,6 +774,10 @@ $cap2 = $body($N2->id, $A, 1, $cap['A']);
 $check('memberships can\'t be checked: no rego line, nobody named in the captain\'s list', strpos($body($N2->id, $A, 1, $p['A2']), 'not cleared') === false
     && strpos($cap2, 'Not cleared to play yet') === false, $cap2);
 $jobs_rows = $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM $outbox WHERE dedupe LIKE %s", 'jobs:' . $N2->id . ':%'));
+// Every ref jobs email sent but the ref's (still unsent when the night is taken down).
+$sent('jobs:' . $N2->id . ':');
+$wpdb->update($outbox, array('sent_at' => null), array('dedupe' => 'jobs:' . $N2->id . ':' . $ref));
+$jobs_ref_id = (int) $wpdb->get_var($wpdb->prepare("SELECT id FROM $outbox WHERE dedupe = %s", 'jobs:' . $N2->id . ':' . $ref));
 // Every row sent but one player's (still unsent when the night changes).
 $B = intval($T['B']->id);
 $sent('fx:' . $N2->id . ':');
@@ -756,7 +814,11 @@ $changed_opted = $mail($N2->id, $A, 2, $p['A4']);
 $check('an opted-out player on a team that was emailed gets the change, worded for someone who wasn\'t sent the first email (15)',
     $changed_opted && strpos($changed_opted->body, 'Round 3 on ' . $long($N2) . ' has changed. You turned off the weekly email, but changes to your team\'s night still come.') !== false
     && strpos($changed_opted->body, 'since we emailed you') === false, $changed_opted ? $changed_opted->body : 'none');
-$check('a republish never sends the ref jobs email again', (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM $outbox WHERE dedupe LIKE %s", 'jobs:' . $N2->id . ':%')) === (int) $jobs_rows);
+$jr_again = $wpdb->get_row($wpdb->prepare("SELECT * FROM $outbox WHERE dedupe = %s", 'jobs:' . $N2->id . ':' . $ref));
+$check('a republish never sends the ref jobs email again to someone it went to; one taken out unsent at the Unpublish is queued again',
+    (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM $outbox WHERE dedupe LIKE %s", 'jobs:' . $N2->id . ':%')) === (int) $jobs_rows
+    && (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM $outbox WHERE dedupe LIKE %s AND sent_at IS NOT NULL", 'jobs:' . $N2->id . ':%')) === (int) $jobs_rows - 1
+    && $jr_again && $jr_again->sent_at === null && (int) $jr_again->id > $jobs_ref_id && RSL_Fixture_Mail::ask($N2->id)['jobs_redo'] === false);
 $sent('fx:' . $N2->id . ':');
 $remake($N2, array(array($T['A'], $T['B'], 1, '19:00'), array($T['C'], $T['D'], 2, '19:00'), array($T['E'], $T['F'], 1, '20:00'), array($T['G'], $T['H'], 2, '20:00')));
 $go($N2->id);
@@ -768,9 +830,9 @@ foreach ($rows('fx:' . $N2->id . ':') as $r) {
     $who[explode(':', $r->dedupe)[4]] = true;
 }
 $line = RSL_Fixture_Mail::status_line(RSL_Courts::get_night($N2->id));
-$check('the Fixtures screen\'s line after changes: the people, every row sent, and when the last change was emailed',
-    strpos($line, 'Emailed ' . count($who) . ' people about this night (' . $count('fx:' . $N2->id . ':') . ' sent so far), last change emailed ') === 0
-    && substr($line, -1) === '.', $line);
+$check('the Fixtures screen\'s line after changes: the emails and the people counted apart (more emails than people), every row sent, and when the last change was emailed',
+    strpos($line, 'Emails about this night: ' . $count('fx:' . $N2->id . ':') . ' to ' . count($who) . ' people, ' . $count('fx:' . $N2->id . ':') . ' sent so far, last change emailed ') === 0
+    && $count('fx:' . $N2->id . ':') > count($who) && substr($line, -1) === '.', $line);
 
 // --- 16. Can't make it (night 2) --------------------------------------------------------------
 $game($N1, $T['A'], $T['B'], 1, '19:00');
@@ -807,7 +869,17 @@ RSL_Payments::save_settings(array('free_cancel_hours' => 336)); // from here eve
 $req_a = RSL_Requests::request($A, $N1->id, 'cant_make', $cap['A']);
 $a1 = RSL_Fixture_Mail::ask($N1->id);
 $na = $notice_for($nm('A'));
-$check('a can\'t-make-it fires the action and asks for a run 5 minutes on', !is_wp_error($req_a) && abs($a1['due'] - (time() + 300)) <= 5);
+$check('a can\'t-make-it fires the action and asks for a run 5 minutes on, the take-back window held to then', !is_wp_error($req_a) && abs($a1['due'] - (time() + 300)) <= 5
+    && $a1['cant_until'] === $a1['due']);
+// Something else asks for a sooner run inside the window (a join, a resume, the catch-up): the run decides nothing until the window ends.
+$lift();
+$ask_set($N1->id, array('due' => time() - 1));
+RSL_Fixture_Mail::run($N1->id);
+$rehold();
+$a_held = RSL_Fixture_Mail::ask($N1->id);
+$check('a run inside the take-back window decides nothing and waits for its end', $state_v($N1->id, $B) === 1 && $count('fx:' . $N1->id . ':' . $B . ':2:') === 0
+    && $a_held['due'] === $a1['cant_until'], json_encode($a_held));
+wp_clear_scheduled_hook(RSL_Fixture_Mail::HOOK, array(intval($N1->id)));
 $check('the league contacts\' notice: who is emailed unless the team takes it back within the real wait; never both teams, never has been emailed',
     strpos($na, 'Unless ' . $nm('A') . ' takes it back within 5 minutes, its players are emailed that it can\'t play, and ' . $nm('B') . ' is emailed that the game is off. Mark it handled on Social League > Fixtures once it\'s sorted:') !== false
     && stripos($na, 'both teams') === false && stripos($na, 'has been emailed') === false, $na);
@@ -829,7 +901,7 @@ $capb_off = $mail($N1->id, $B, 2, $cap['B']);
 $check('the next runs finish it: no row twice', $dupes === 0 && $capa_out && $pa1_out && $capb_off && $mail($N1->id, $B, 2, $p['B1']));
 $check('the other team: game off, urgent, not charged, another game would be emailed', $capb_off->subject === 'Round 2, ' . $short($N1) . ': your game against ' . $nm('A') . ' is off'
     && strpos($capb_off->body, $nm('A') . ' can\'t make Round 2, so ' . $nm('B') . '\'s 7pm game against them on ' . $long($N1) . ' is off. ' . $nm('B') . ' isn\'t charged for it.') !== false
-    && strpos($capb_off->body, 'If the league puts another game for ' . $nm('B') . ' in the fixtures, you\'ll get an email about it.') !== false
+    && strpos($capb_off->body, 'If the league puts another game for ' . $nm('B') . ' in the fixtures before the night starts, you\'ll get an email about it.') !== false
     && intval($capb_off->priority) === RSL_Mail::PRIORITY_URGENT, $capb_off->body);
 $check('the team that pulled out: can\'t play, the late fee, who is told (the same line for a player queued by a later run), the captain\'s take-back',
     $capa_out->subject === 'Round 2, ' . $short($N1) . ': ' . $nm('A') . ' can\'t play'
@@ -958,7 +1030,8 @@ $wpdb->update($outbox, array('sent_at' => current_time('mysql')), array('id' => 
 $check('a run cut short leaves the night\'s other emails unmade', count($first_rows) === 2, (string) count($first_rows));
 RSL_Fixtures::publish_night($N3->id, false);
 $a3 = RSL_Fixture_Mail::ask($N3->id);
-$check('unpublished after an email went: pulled since now, a run at once', abs($a3['pulled_since'] - time()) <= 5 && $a3['due'] > 0 && $a3['due'] <= time());
+$check('unpublished after an email went: pulled since now, a run at once, and the unsent row taken out of the queue there and then (no send run can send it first)',
+    abs($a3['pulled_since'] - time()) <= 5 && $a3['due'] > 0 && $a3['due'] <= time() && count($rows('fx:' . $N3->id . ':')) === 1 && $a3['swept_rows'] === 1, json_encode($a3));
 $check('the unpublish notice: how many went, the rest taken out, the hour, and how to call it off', strpos(RSL_Fixture_Mail::publish_notice($N3, false, false), '1 email about this night has gone out. The rest are taken out of the queue; a few may go before that happens. If the night isn\'t published again by ') === 0);
 RSL_Fixture_Mail::run($N3->id, true);
 $left = $rows('fx:' . $N3->id . ':');
@@ -1090,6 +1163,14 @@ RSL_Mail_Texts::save_switches(array('fixtures' => 1, 'cant_make' => 1)); // ref 
 RSL_Fixtures::publish_night($N6->id);
 $go($N6->id);
 $check('ref jobs emails off: jobs off, nothing to the refs', RSL_Fixture_Mail::state($N6->id)['jobs'] === 'off' && !$jobs($N6->id, $ref));
+// A ref jobs email waiting for its season, then switched off: the catch-up must stop running the night.
+$s6 = RSL_Fixture_Mail::state($N6->id);
+$s6['jobs'] = 'wait';
+update_option(RSL_Fixture_Mail::STATE_PREFIX . $N6->id, $s6, false);
+$ask_set($N6->id, array('jobs_wait' => true));
+$go($N6->id);
+$check('a waiting ref jobs email switched off: jobs off and the asks no longer waiting (the catch-up stops running the night)',
+    RSL_Fixture_Mail::state($N6->id)['jobs'] === 'off' && RSL_Fixture_Mail::ask($N6->id)['jobs_wait'] === false && !$jobs($N6->id, $ref));
 RSL_Mail_Texts::save_switches(array('fixtures' => 1, 'cant_make' => 1, 'ref_jobs' => 1));
 $sent('fx:' . $N6->id . ':');
 $label6 = RSL_Fixture_Mail::state($N6->id)['label'];
@@ -1155,6 +1236,21 @@ $check('baseline(): a night published before the upgrade gets quiet versions and
     && $sb['teams'][$A]['told'] === 'v' && $sb['jobs'] === 'done' && RSL_Fixture_Mail::ask($XB->id) && RSL_Fixture_Mail::ask($XB->id)['due'] === 0);
 $go($XB->id);
 $check('...a run queues nothing for it', $count('fx:' . $XB->id . ':') === 0);
+// A night published under 0.24.0 whose first run hasn't happened yet (an asks entry, no state): never settled.
+$xb2 = date('Y-m-d', strtotime($today . ' +51 days'));
+$wpdb->insert(RSL_Database::table('nights'), array('season' => $season, 'night_date' => $xb2, 'type' => 'regular'));
+$XB2 = RSL_Courts::get_night($wpdb->insert_id);
+$extra_nights[] = intval($XB2->id);
+$night_ids[] = intval($XB2->id);
+$game($XB2, $T['A'], $T['B'], 1, '19:00');
+$backdate($XB2->id);
+RSL_Fixtures::publish_night($XB2->id);
+$a_xb2 = RSL_Fixture_Mail::ask($XB2->id);
+RSL_Fixture_Mail::baseline();
+$check('baseline() leaves a night published under 0.24.0 alone while its first run is still to come', RSL_Fixture_Mail::state($XB2->id) === null
+    && RSL_Fixture_Mail::ask($XB2->id) === $a_xb2 && $a_xb2['due'] > time());
+$go($XB2->id);
+$check('...so its first run emails it', $count('fx:' . $XB2->id . ':' . $A . ':1:') > 0);
 $game($XB, $T['A'], $T['C'], 2, '20:00');
 $go($XB->id);
 $xb_mail = $mail($XB->id, $A, 2, $p['A1']);
@@ -1292,12 +1388,32 @@ if (intval(date('G', $now_local)) >= 22 || intval(date('G', $now_local)) < 1) {
     RSL_Requests::request($A, $TN->id, 'cant_make', $cap['A']);
     $go($TN->id);
     $check('a can\'t-make-it for a game already started: nothing to either team', $count('fx:' . $TN->id . ':') === $n_rows && $state_v($TN->id, $B) === 1);
+    // One of its emails still unsent when it is called off.
+    $tn_unsent = $rows('fx:' . $TN->id . ':')[0];
+    $wpdb->update($outbox, array('sent_at' => null), array('id' => $tn_unsent->id));
     $fired = array();
     RSL_Fixtures::publish_night($TN->id, false, true);
     $check('called off after it started: called_off, the night closed, and nothing is sent', $fired === array(array(intval($TN->id), 'called_off'))
         && RSL_Fixture_Mail::ask($TN->id)['closed'] === true && RSL_Fixture_Mail::publish_notice($TN, false, true) === 'Nobody is emailed about a night that has started.');
     $go($TN->id);
-    $check('...nothing ever again', $count('fx:' . $TN->id . ':') === $n_rows);
+    $check('...nothing ever again, and an email about it still unsent is taken out of the queue', $count('fx:' . $TN->id . ':') === $n_rows - 1
+        && !$wpdb->get_var($wpdb->prepare("SELECT id FROM $outbox WHERE id = %d", $tn_unsent->id)));
+    // A night that has started with no state (its first emails never went): a can't-make-it promises nobody an email.
+    $wpdb->insert(RSL_Database::table('nights'), array('season' => $season, 'night_date' => $today, 'type' => 'regular'));
+    $TN2 = RSL_Courts::get_night($wpdb->insert_id);
+    $extra_nights[] = intval($TN2->id);
+    $night_ids[] = intval($TN2->id);
+    foreach (array(array($A, $B, '00:00', '00:59'), array($C, $D, '23:00', '23:59')) as $tg) {
+        $wpdb->insert(RSL_Database::table('games'), array('season' => $season, 'night_id' => $TN2->id, 'division' => 'ranked', 'venue_id' => $hall->id,
+            'court_id' => $court[2], 'start_time' => $tg[2], 'end_time' => $tg[3], 'home_team_id' => $tg[0], 'away_team_id' => $tg[1], 'status' => 'scheduled',
+            'created_at' => date('Y-m-d H:i:s', $now_local - HOUR_IN_SECONDS)));
+    }
+    RSL_Fixtures::publish_night($TN2->id);
+    $TN2 = RSL_Courts::get_night($TN2->id);
+    $check('a night that started before its first emails went: no state, and a can\'t-make-it for a game still ahead promises no email',
+        RSL_Fixtures::has_started($TN2) && RSL_Fixture_Mail::ask($TN2->id) !== null && RSL_Fixture_Mail::state($TN2->id) === null
+        && RSL_Fixture_Mail::cant_make_confirm_words($TN2, $C) === '' && RSL_Fixture_Mail::cant_make_flash_words($TN2, $C) === ''
+        && RSL_Fixture_Mail::cant_make_notice_words($TN2, RSL_Teams::get($C)) === '');
 }
 
 } catch (Throwable $thrown) {

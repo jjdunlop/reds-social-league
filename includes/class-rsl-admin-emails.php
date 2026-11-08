@@ -468,9 +468,13 @@ class RSL_Admin_Emails {
         foreach (RSL_Mail_Texts::used_in($key) as $ek) {
             $used[] = '<a href="#email-' . esc_attr($ek) . '">' . esc_html($emails[$ek]['label']) . '</a>';
         }
+        $fills = array();
+        foreach (RSL_Mail_Texts::builds($key) as $name) {
+            $fills[] = '<code>{' . esc_html($name) . '}</code>'; // a game line is part of {games}, {still_on} and {was}
+        }
         $html = '<div class="rsl-em-card rsl-em-line" id="line-' . esc_attr($key) . '">'
             . '<h4>' . esc_html($l['label']) . (RSL_Mail_Texts::line_customised($key) ? ' <span class="rsl-em-tag">customised</span>' : '') . '</h4>'
-            . '<p class="rsl-em-who"><strong>Fills</strong> <code>{' . esc_html($l['fills']) . '}</code> <strong>in:</strong> ' . implode(', ', $used) . '</p>'
+            . '<p class="rsl-em-who"><strong>Fills</strong> ' . RSL_Fixture_Mail::join_words($fills) . ' <strong>in:</strong> ' . implode(', ', $used) . '</p>'
             . '<p class="rsl-em-who"><strong>When:</strong> ' . esc_html($l['when']) . '</p>'
             . self::problems_html($problems, $mine && !empty($mine['preview']))
             . '<div class="rsl-em-grid"><form method="post" class="rsl-em-form" id="' . esc_attr($form_id) . '" action="' . esc_url(admin_url('admin-post.php')) . '">'

@@ -585,7 +585,9 @@ class RSL_Free_Agents {
                 $first = '';
             }
         }
-        if ($first === '' || strpos($first, '@') !== false) {
+        // Never an address: the club look links every web address, and a first name goes into the
+        // greeting and the captain's not-cleared line (0.24.0 review).
+        if ($first === '' || strpos($first, '@') !== false || strpos($first, '/') !== false || stripos($first, 'www.') !== false) {
             return $fallback;
         }
         return mb_substr($first, 0, 30);

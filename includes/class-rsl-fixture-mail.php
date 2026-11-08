@@ -412,7 +412,7 @@ class RSL_Fixture_Mail {
     // Options, locks, the hold
     // ------------------------------------------------------------------
 
-    /** A database lock's name for this site (GET_LOCK names are server-wide: a staging copy beside live never shares one). */
+    /** A database lock's name for this site (GET_LOCK names are server-wide: another site on the same database server never shares one). */
     public static function lock_name($what) {
         global $wpdb;
         return self::LOCK_PREFIX . $what . '_' . substr(md5((defined('DB_NAME') ? DB_NAME : '') . '|' . $wpdb->prefix), 0, 16);
@@ -431,7 +431,7 @@ class RSL_Fixture_Mail {
 
     private static function entry($e) {
         return array_merge(array('due' => 0, 'not_before' => 0, 'pulled_since' => 0, 'swept' => 0, 'swept_rows' => 0, 'closed' => false,
-            'gone' => false, 'jobs_wait' => false, 'season' => '', 'date' => '', 'touched' => 0), is_array($e) ? $e : array());
+            'gone' => false, 'jobs_wait' => false, 'jobs_redo' => false, 'cant_until' => 0, 'season' => '', 'date' => '', 'touched' => 0), is_array($e) ? $e : array());
     }
 
     /** The asks, as stored now: night id => entry. */
@@ -560,16 +560,18 @@ class RSL_Fixture_Mail {
     }
 
     /**
-     * Schema 15's data step (safe to repeat): every night published and not started with no state
-     * is settled quietly, so nothing is sent for a night already out when 0.24.0 arrives; later
-     * changes to it email as changes, and its asks entry lets the handlers act on it.
+     * Schema 15's data step, run once (RSL_Database::after_upgrade() keeps the flag): every night
+     * published and not started with no state and no asks entry is settled quietly, so nothing is
+     * sent for a night already out when 0.24.0 arrives; later changes to it email as changes, and
+     * its asks entry lets the handlers act on it. A night with an asks entry was published under
+     * 0.24.0 (its first run may still be to come: it has no state until then), so it is left alone.
      */
     public static function baseline() {
         global $wpdb;
         $nights = $wpdb->get_results($wpdb->prepare("SELECT * FROM " . RSL_Database::table('nights') . " WHERE published_at IS NOT NULL AND night_date >= %s",
             current_time('Y-m-d')));
         foreach ((array) $nights as $night) {
-            if (RSL_Fixtures::has_started($night) || self::state($night->id) !== null) {
+            if (RSL_Fixtures::has_started($night) || self::state($night->id) !== null || self::ask($night->id) !== null) {
                 continue;
             }
             self::settle($night);
@@ -608,11 +610,19 @@ class RSL_Fixture_Mail {
             return;
         }
         $emailed = $what === 'unpublished' && self::emailed($night_id);
-        $start_local = $what === 'cant_make' && $night ? RSL_Officials::night_start($night) : null;
+        // A night taken down after its emails went, or called off: its unsent rows are withdrawn now,
+        // best effort (a short wait for the outbox lock), so a send run due before the night's own
+        // run can't send them first; the run sweeps again whatever is left.
+        $early = ($emailed || $what === 'called_off') && self::ask($night_id) !== null ? self::withdraw_night($night_id, 2) : false;
+        $start_local = in_array($what, array('cant_make', 'games'), true) && $night ? RSL_Officials::night_start($night) : null;
         $now_local = current_time('timestamp');
-        $e = self::ask_update($night_id, function ($e) use ($what, $emailed, $now, $start_local, $now_local) {
+        $e = self::ask_update($night_id, function ($e) use ($what, $emailed, $now, $start_local, $now_local, $early) {
             if ($e === null) {
                 return null; // never emailed about: nothing to follow
+            }
+            if ($early !== false) {
+                $e['swept_rows'] = (int) $e['swept_rows'] + (int) $early['fx'];
+                $e['jobs_redo'] = $e['jobs_redo'] || $early['jobs'] > 0;
             }
             switch ($what) {
                 case 'unpublished':
@@ -624,18 +634,28 @@ class RSL_Fixture_Mail {
                     }
                     break;
                 case 'called_off':
+                    // Closed for good; one run withdraws what is still unsent about it, then nothing more.
                     $e['closed'] = true;
-                    $e['due'] = 0;
+                    $e['due'] = $now;
                     $e['pulled_since'] = 0;
                     break;
                 case 'cant_make':
+                    // The take-back window: no run decides this night before it ends (run_locked()),
+                    // whatever else asks for a run meanwhile (a join, a game added, a resume).
                     $e['due'] = max($now + self::delay_for('cant_make', $start_local, $now_local), (int) $e['not_before']);
+                    $e['cant_until'] = max((int) $e['cant_until'], (int) $e['due']);
                     break;
                 case 'type':
                     $e['due'] = max($now + self::CHANGE_DELAY, (int) $e['not_before']);
                     break;
                 default: // games
-                    $e['due'] = self::sooner_due($e, max($now + self::CHANGE_DELAY, (int) $e['not_before']));
+                    // A game added close to the start is decided before the night starts (once it has,
+                    // only can't-make-it emails go), so the Game off email's promise holds.
+                    $at = $now + self::CHANGE_DELAY;
+                    if ($start_local !== null) {
+                        $at = max($now, min($at, (int) $start_local - ($now_local - $now) - 60));
+                    }
+                    $e['due'] = self::sooner_due($e, max($at, (int) $e['not_before']));
             }
             $e['touched'] = $now;
             return $e;
@@ -762,7 +782,7 @@ class RSL_Fixture_Mail {
             return;
         }
         self::$busy = true;
-        $run = array('start' => $start, 'urgent' => false, 'due_set' => false, 'offer' => null);
+        $run = array('start' => $start, 'urgent' => false, 'due_set' => false, 'offer' => null, 'started_due' => null);
         try {
             self::run_locked($night_id, $force, $run);
         } finally {
@@ -786,17 +806,23 @@ class RSL_Fixture_Mail {
             return;
         }
         $started_due = (int) $e['due'];
+        $run['started_due'] = $started_due;
         if (!$force && $started_due > time() + 30) {
             self::schedule($night_id, $started_due);
             return;
         }
 
         if (!$night || $e['gone']) {
-            // Deleted: the off emails from the state (the label and date it was emailed under), then forget it.
+            // Deleted: the off emails from the state (the label and date it was emailed under), then
+            // forget it. Only for a night still to come that wasn't called off: a night already past
+            // or started (removed with a season's dates later) is only cleared of unsent rows.
             $done = true;
-            if ($state) {
+            if ($state && !$e['closed'] && !self::state_started($state)) {
                 $ninfo = self::night_info(null, $state);
                 $done = self::off_pass($night_id, $state, $ninfo, $run);
+            } elseif (self::withdraw_night($night_id, 30) === false) {
+                self::set_due($night_id, time() + 60, $run);
+                $done = false;
             }
             if ($done) {
                 self::forget($night_id);
@@ -804,11 +830,22 @@ class RSL_Fixture_Mail {
             return;
         }
         if ($e['closed']) {
+            // Called off after it started: whatever is still unsent about it is withdrawn (a weekly
+            // email, a can't-make-it email, a ref jobs email), and nothing more is ever sent.
+            if (self::withdraw_night($night_id, 30) === false) {
+                self::set_due($night_id, time() + 60, $run);
+                return;
+            }
             self::finish($night_id, $started_due, $run);
             return;
         }
+        // A can't-make-it's take-back window: whatever asked for this run (a join, a game added, a
+        // resume, the catch-up), nothing is decided until it ends.
+        $cant_wait = !$force && (int) $e['cant_until'] > time() && RSL_Fixtures::is_published($night) && $night->type !== 'bye';
         if (RSL_Fixtures::has_started($night)) {
-            if (RSL_Fixtures::is_published($night) && $state) {
+            if ($cant_wait && $state) {
+                self::set_due($night_id, (int) $e['cant_until'], $run);
+            } elseif (RSL_Fixtures::is_published($night) && $state) {
                 self::started_pass($night, $state, $run);
             }
             self::finish($night_id, $started_due, $run);
@@ -831,8 +868,32 @@ class RSL_Fixture_Mail {
             self::finish($night_id, $started_due, $run);
             return;
         }
+        if ($cant_wait) {
+            self::set_due($night_id, (int) $e['cant_until'], $run);
+            self::finish($night_id, $started_due, $run);
+            return;
+        }
         self::published_pass($night, $state, $run);
         self::finish($night_id, $started_due, $run);
+    }
+
+    /** Has the night a state was saved for started (or passed)? From the state alone (the night may be gone): its date, and its earliest game today. */
+    private static function state_started($state) {
+        $date = isset($state['date']) ? (string) $state['date'] : '';
+        $today = current_time('Y-m-d');
+        if ($date === '' || $date < $today) {
+            return true;
+        }
+        if ($date > $today) {
+            return false;
+        }
+        $first = null;
+        foreach ((array) $state['teams'] as $t) {
+            foreach ((array) (isset($t['games']) ? $t['games'] : array()) as $g) {
+                $first = $first === null || (string) $g['start'] < $first ? (string) $g['start'] : $first;
+            }
+        }
+        return $first !== null && strtotime($date . ' ' . $first) <= current_time('timestamp');
     }
 
     /** Step 11: the due this run started from is cleared (a newer ask stands; a due this run set stands). */
@@ -854,16 +915,27 @@ class RSL_Fixture_Mail {
         }
     }
 
+    /**
+     * The run's next due. A due a handler wrote while this run was going (it differs from the one
+     * the run started from) stands when it is sooner: an Unpublish, a bye or a join asked for a run
+     * then, and this run must not put it off (a can't-make-it's window holds in run_locked()).
+     */
     private static function set_due($night_id, $at, &$run) {
-        $after = self::ask_update($night_id, function ($e) use ($at) {
+        $started_due = $run['started_due'];
+        $after = self::ask_update($night_id, function ($e) use ($at, $started_due) {
             if ($e === null) {
                 return null;
             }
-            $e['due'] = (int) $at;
+            $at = (int) $at;
+            $stored = (int) $e['due'];
+            if ($started_due !== null && $stored !== (int) $started_due && $stored > 0) {
+                $at = min($at, $stored);
+            }
+            $e['due'] = $at;
             return $e;
         });
         if ($after !== null) {
-            self::schedule($night_id, $at);
+            self::schedule($night_id, $after['due']);
         }
         $run['due_set'] = true;
     }
@@ -893,7 +965,9 @@ class RSL_Fixture_Mail {
             return;
         }
         if ((int) $e['swept'] !== $pulled) {
-            $n = RSL_Mail::withdraw_unsent('fx:' . $id . ':', 30);
+            // Every unsent row about the night: the players' emails and the ref jobs emails (those
+            // go again when it is published again: jobs_redo).
+            $n = self::withdraw_night($id, 30);
             if ($n === false) {
                 self::set_due($id, time() + 60, $run);
                 return;
@@ -903,7 +977,8 @@ class RSL_Fixture_Mail {
                     return null;
                 }
                 $e['swept'] = $pulled;
-                $e['swept_rows'] = (int) $e['swept_rows'] + (int) $n;
+                $e['swept_rows'] = (int) $e['swept_rows'] + (int) $n['fx'];
+                $e['jobs_redo'] = $e['jobs_redo'] || $n['jobs'] > 0;
                 return $e;
             });
         }
@@ -945,10 +1020,27 @@ class RSL_Fixture_Mail {
 
     /** A night-level pass's versions (redoing, off) recorded, their teams' unsent rows withdrawn, then the queue loop. */
     private static function night_versions($night_id, &$state, $made, $ninfo, &$run) {
-        $keys = self::withdraw_and_read($night_id, array_keys($made));
+        // The night's unsent ref jobs emails go too (it is off, or down): they go again if it is published again.
+        $jobs_n = 0;
+        $keys = RSL_Mail::with_lock(function () use ($night_id, $made, &$jobs_n) {
+            foreach (array_keys($made) as $tid) {
+                RSL_Mail::delete_unsent('fx:' . intval($night_id) . ':' . intval($tid) . ':');
+            }
+            $jobs_n = (int) RSL_Mail::delete_unsent('jobs:' . intval($night_id) . ':');
+            return RSL_Mail::keys_like('fx:' . intval($night_id) . ':');
+        }, 30);
         if ($keys === false) {
             self::set_due($night_id, time() + 60, $run);
             return false;
+        }
+        if ($jobs_n > 0) {
+            self::ask_update($night_id, function ($e) {
+                if ($e === null) {
+                    return null;
+                }
+                $e['jobs_redo'] = true;
+                return $e;
+            });
         }
         foreach ($made as $tid => $kind) {
             $t = $state['teams'][$tid];
@@ -967,6 +1059,17 @@ class RSL_Fixture_Mail {
             self::set_due($night_id, time() + self::RESUME_DELAY, $run);
         }
         return $done;
+    }
+
+    /**
+     * Withdraw every unsent row about a night, its fixtures emails and its ref jobs emails, under
+     * the outbox lock: array(fx, jobs) counts, or false when the lock couldn't be had in $wait s.
+     */
+    private static function withdraw_night($night_id, $wait = 30) {
+        $id = intval($night_id);
+        return RSL_Mail::with_lock(function () use ($id) {
+            return array('fx' => (int) RSL_Mail::delete_unsent('fx:' . $id . ':'), 'jobs' => (int) RSL_Mail::delete_unsent('jobs:' . $id . ':'));
+        }, $wait);
     }
 
     /** Withdraw the given teams' unsent rows and read the night's rows, under the outbox lock (false when it couldn't be had). */
@@ -1003,12 +1106,15 @@ class RSL_Fixture_Mail {
     /** Step 10: a published night that hasn't started. */
     private static function published_pass($night, $state, &$run) {
         $id = intval($night->id);
-        self::ask_update($id, function ($e) {
+        $run_start = (int) floor($run['start']);
+        $e = self::ask_update($id, function ($e) use ($run_start) {
             if ($e === null) {
                 return null;
             }
-            $e['pulled_since'] = 0;
-            $e['swept'] = 0;
+            if ((int) $e['pulled_since'] < $run_start) { // an Unpublish since this run began stands
+                $e['pulled_since'] = 0;
+                $e['swept'] = 0;
+            }
             return $e;
         });
         $snap = self::snapshot($night);
@@ -1018,6 +1124,10 @@ class RSL_Fixture_Mail {
         $state['season'] = $night->season;
         $state['date'] = $night->night_date;
         $state['label'] = $snap['label'];
+        $redo = $e && !empty($e['jobs_redo']);
+        if ($redo && $state['jobs'] === 'done') {
+            $state['jobs'] = ''; // ref jobs emails withdrawn unsent when the night was taken down: they go again
+        }
         $decisions = array();
         foreach ($snap['teams'] as $tid => $t) {
             $prev = isset($state['teams'][$tid]) ? $state['teams'][$tid] : null;
@@ -1025,6 +1135,12 @@ class RSL_Fixture_Mail {
             if ($d) {
                 $decisions[$tid] = $d;
             }
+        }
+        // Unpublished (or unpublished and published again) while this run read it: nothing is
+        // recorded or queued from what it read; the run the handler asked for takes it from here.
+        $fresh = RSL_Courts::get_night($id);
+        if (!$fresh || !RSL_Fixtures::is_published($fresh) || (string) $fresh->published_at !== (string) $night->published_at) {
+            return;
         }
         $keys = self::withdraw_and_read($id, array_keys($decisions));
         if ($keys === false) {
@@ -1036,6 +1152,17 @@ class RSL_Fixture_Mail {
             do_action('rsl_fixtures_out', $id);
         }
         self::save_state($id, $state);
+        if ($redo) {
+            // Cleared only now the state says the ref jobs emails are to go again (an Unpublish
+            // after this point sets it afresh, for the rows it withdraws then).
+            self::ask_update($id, function ($e) {
+                if ($e === null) {
+                    return null;
+                }
+                $e['jobs_redo'] = false;
+                return $e;
+            });
+        }
         $done = self::queue_loop($id, $state, $snap['teams'], self::night_info($night, $state), $snap, $keys, $run, 'published');
         if (!$done) {
             self::set_due($id, time() + self::RESUME_DELAY, $run);
@@ -1406,6 +1533,10 @@ class RSL_Fixture_Mail {
                 'about' => RSL_Public::about_url(),
             ),
             'fixtures_on' => RSL_Mail_Texts::enabled('fixtures'),
+            // Once the night has started only can't-make-it emails go, so a game added then is never emailed.
+            // (RSL_Fixtures::has_started() from the snapshot's first start: no query per reader.)
+            'started' => !empty($h['started']) || ($snap && ($snap['night']->night_date < current_time('Y-m-d')
+                || ($snap['start'] && current_time('timestamp') >= $snap['start']))),
         );
         if ($key === 'fx_changed') {
             $w = isset($entry['hist'][$flags['was_v']]) ? $entry['hist'][$flags['was_v']] : null;
@@ -1522,7 +1653,8 @@ class RSL_Fixture_Mail {
         $values['next_date'] = $next ? date_i18n('l j F', strtotime($next['date'])) : '';
         $values['draw_date'] = $next && $next['draw_date'] !== '' ? date_i18n('l j F', strtotime($next['draw_date'])) : '';
         $values['next_draw'] = $next ? RSL_Mail_Texts::line($next['draw_date'] !== '' ? 'next_draw_dated' : 'next_draw_undated', $values) : '';
-        $values['pay_how'] = RSL_Mail_Texts::line($c['money']['online'] ? 'pay_online' : 'pay_direct', $values);
+        // How to pay: never in Left out for owing once the team owes nothing (it stands on its own line there).
+        $values['pay_how'] = $key === 'fx_owing' && $owing < 0.005 ? '' : RSL_Mail_Texts::line($c['money']['online'] ? 'pay_online' : 'pay_direct', $values);
         // Lists of games.
         $lines_of = function ($list) use ($values) {
             $out = array();
@@ -1629,12 +1761,12 @@ class RSL_Fixture_Mail {
         if ($key === 'cm_game_off') {
             $L['also_off_line'] = $values['also_off'] !== '' ? RSL_Mail_Texts::line('also_off', $values) : '';
             $L['still_on_line'] = $on ? RSL_Mail_Texts::line('still_on', $values) : '';
-            $L['another_game_line'] = !empty($c['fixtures_on']) ? RSL_Mail_Texts::line('another_game', $values) : '';
+            $L['another_game_line'] = !empty($c['fixtures_on']) && empty($c['started']) ? RSL_Mail_Texts::line('another_game', $values) : '';
         }
         if ($key === 'cm_pulled_out') {
             $L['told_line'] = !empty($h['told']) ? RSL_Mail_Texts::line('told', $values) : '';
             $late_fee = isset($h['late_fee']) ? (float) $h['late_fee'] : 0.0;
-            $L['fee_line'] = RSL_Mail_Texts::line(empty($h['late']) ? 'fee_free' : ($late_fee > 0.001 ? 'fee_late' : 'fee_other_first'), $values);
+            $L['fee_line'] = RSL_Mail_Texts::line(empty($h['late']) ? 'fee_free' : ($late_fee > 0.001 ? 'fee_late' : (count($games) > 1 ? 'fee_others_first' : 'fee_other_first')), $values);
             $L['take_back_line'] = $captain && !empty($c['take_back']) ? RSL_Mail_Texts::line('take_back', $values) : '';
         }
         if ($key === 'cm_back_on') {
@@ -1710,6 +1842,14 @@ class RSL_Fixture_Mail {
         if (!RSL_Mail_Texts::enabled('ref_jobs')) {
             $state['jobs'] = 'off';
             self::save_state($id, $state);
+            self::ask_update($id, function ($e) {
+                if ($e === null) {
+                    return null;
+                }
+                $e['jobs_wait'] = false; // never sent for this night now: the catch-up stops looking at it
+                $e['jobs_redo'] = false;
+                return $e;
+            });
             return;
         }
         if ($night->season !== RSL_Seasons::current()) {
@@ -1861,6 +2001,18 @@ class RSL_Fixture_Mail {
         $now_local = current_time('timestamp');
         $wait = max($now + self::delay_for('cant_make', $start_local, $now_local), (int) $e['not_before']) - $now;
         $ends_local = $now_local + $wait;
+        // A night that has started by the end of the wait gets the started-night pass, which emails
+        // only teams already emailed about the night (told v in its state): a night whose first
+        // emails never went (published just before the start, or no page views to run them) emails
+        // nobody, and the league contacts' notice keeps its old line.
+        $started = $night->night_date < current_time('Y-m-d') || ($start_local !== null && $start_local <= $ends_local);
+        $state = $started ? self::state($night->id) : null;
+        $told_v = function ($tid) use ($state) {
+            return $state && isset($state['teams'][$tid]) && $state['teams'][$tid]['told'] === 'v';
+        };
+        if ($started && !$told_v(intval($team_id))) {
+            return $out;
+        }
         $cant = RSL_Requests::for_night($night->id, 'cant_make', array('active', 'handled'));
         $told = array();
         $own = false;
@@ -1876,7 +2028,7 @@ class RSL_Fixture_Mail {
             $own = true;
             $opp = intval($team_id) === $home ? $away : $home;
             $name = intval($team_id) === $home ? $g->away_name : $g->home_name;
-            if (!isset($cant[$opp]) && !in_array($name, $told, true)) {
+            if (!isset($cant[$opp]) && !in_array($name, $told, true) && (!$started || $told_v($opp))) {
                 $told[] = (string) $name;
             }
         }
@@ -2024,12 +2176,14 @@ class RSL_Fixture_Mail {
             }
         }
         $people = array();
+        $rows = 0;
         $sent = 0;
         foreach (RSL_Mail::keys_like('fx:' . intval($night->id) . ':') as $key => $was_sent) {
             $p = explode(':', $key);
             if (count($p) === 5) {
                 $people[intval($p[4])] = true;
             }
+            $rows++;
             $sent += $was_sent ? 1 : 0;
         }
         if ($people) {
@@ -2041,7 +2195,8 @@ class RSL_Fixture_Mail {
                     }
                 }
             }
-            return 'Emailed ' . count($people) . ' ' . (count($people) === 1 ? 'person' : 'people') . ' about this night (' . $sent . ' sent so far)'
+            // Each count says what it counts: after a change someone has two emails about the night.
+            return 'Emails about this night: ' . $rows . ' to ' . count($people) . ' ' . (count($people) === 1 ? 'person' : 'people') . ', ' . $sent . ' sent so far'
                 . ($when ? ', last change emailed ' . wp_date('j M g:ia', $when) : '') . '.';
         }
         if ($published && !$fx_on) {
@@ -2162,7 +2317,7 @@ class RSL_Fixture_Mail {
             'cutoff' => array('now' => current_time('timestamp'), 'until' => strtotime($date . ' 19:00') - $settings['free_cancel_hours'] * HOUR_IN_SECONDS),
             'sit' => array('in_draw' => 9, 'playing' => 8),
             'rego' => $captain ? '' : ($offer['kind'] === 'none' ? 'rego_none' : 'rego'),
-            'rego_cost' => $offer['words'] !== '' ? $offer['words'] : '$15 for 2026 Post-season or $40 for a year',
+            'rego_cost' => $offer['words'] !== '' ? $offer['words'] : '$15 for 2026 Post-season or $40 for 12 months',
             'names' => $captain ? array('Sam', 'Priya') : array(),
             'double_asked' => $captain, 'take_back' => $captain,
             'links' => array('league' => $league, 'settings' => $league . '#rsl-emails',

@@ -62,6 +62,8 @@ function rsl_dev_hold_mail($suffix) {
         'since' => (int) $wpdb->get_var("SELECT COALESCE(MAX(id), 0) FROM " . RSL_Database::table('outbox')),
         'send_was' => (bool) wp_next_scheduled(RSL_Mail::SEND_HOOK),
         'started' => time(), // the fixtures emails' release settles the nights touched from here on
+        // A drain under the stop fails every send, which starts an outage wait (0.24.0): put back as it was.
+        'backoff_was' => defined('RSL_Mail::BACKOFF_OPTION') ? get_option(RSL_Mail::BACKOFF_OPTION, '__unset__') : '__unset__',
     );
     wp_clear_scheduled_hook(RSL_Mail::SEND_HOOK);
     wp_schedule_single_event(time() + DAY_IN_SECONDS, RSL_Mail::SEND_HOOK);
@@ -126,6 +128,13 @@ function rsl_dev_release_mail($hold) {
     // Every unsent row since the hold: parked, or tried in this process with the stop on.
     $wpdb->query($wpdb->prepare("DELETE FROM $table WHERE id > %d AND sent_at IS NULL", $hold['since']));
     $wpdb->query($wpdb->prepare("DELETE FROM $table WHERE to_email LIKE %s", '%-' . $wpdb->esc_like($hold['suffix']) . '@example.test'));
+    if (defined('RSL_Mail::BACKOFF_OPTION') && array_key_exists('backoff_was', $hold)) {
+        if ($hold['backoff_was'] === '__unset__') {
+            delete_option(RSL_Mail::BACKOFF_OPTION);
+        } else {
+            update_option(RSL_Mail::BACKOFF_OPTION, $hold['backoff_was'], false);
+        }
+    }
     wp_clear_scheduled_hook(RSL_Mail::SEND_HOOK);
     if ($hold['send_was'] || RSL_Mail::counts()['queued'] > 0) {
         RSL_Mail::schedule_send();

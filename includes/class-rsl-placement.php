@@ -2384,8 +2384,8 @@ class RSL_Placement {
             if ($name === '') {
                 return new WP_Error('rsl_name', 'A team needs a name.');
             }
-            if (mb_strlen($name) > 100) {
-                return new WP_Error('rsl_name', 'Team names can be up to 100 characters.');
+            if (($why = RSL_Teams::name_problem($name)) !== '') {
+                return new WP_Error('rsl_name', $why);
             }
             if (self::is_placeholder($name)) {
                 return new WP_Error('rsl_name', 'Give the team a real name — "' . $name . '" is only a placeholder.');

@@ -608,7 +608,7 @@ class RSL_Portal {
                 $done = array(
                     'off' => 'Week off requested — you won\'t be fixtured that night.',
                     'double' => 'Two games requested — you\'ll get a double-header if there\'s a spare slot.',
-                    'cant_make' => 'Thanks for letting us know — the league will sort it out with the other team and be in touch.',
+                    'cant_make' => 'Thanks for letting us know — the league will sort it out with the other team.',
                 );
                 if (!is_wp_error($result) && $type === 'cant_make') {
                     // Say what sync_night() actually charged: a late "can't make it" is free for a game

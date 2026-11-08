@@ -43,6 +43,15 @@ class RSL_Mail {
     const RUN_MAX = 100;
     /** The outbox lock's name starts with this; the site hash follows (lock_name()). */
     const LOCK_PREFIX = 'rsl_outbox_';
+    /**
+     * A mail outage (0.24.0 review): two failed sends in a row stop the drain, and no drain sends
+     * until this option's 'until' (n: outages in a row), BACKOFF_FIRST seconds after the first,
+     * doubling up to BACKOFF_MAX; a send that works clears it. So an outage while a night's emails
+     * go costs each waiting row at most one attempt per wait, not all of MAX_ATTEMPTS in a minute.
+     */
+    const BACKOFF_OPTION = 'rsl_mail_backoff';
+    const BACKOFF_FIRST = 120;
+    const BACKOFF_MAX = 3600;
 
     /** Shown above the heading in the club look. */
     const PROGRAM = 'Reds Social League';
@@ -116,8 +125,10 @@ class RSL_Mail {
      * is claimed (attempts + 1) before sending. It stops claiming once its time budget
      * (DRAIN_SECONDS, capped under WP-cron by the request's age: time_left()) is under a second,
      * checked after each send, so a drain that starts sends at least one row; one started in a
-     * WP-cron request whose budget is already spent claims nothing. Returns array(sent, failed).
-     * Schedules another run 30 s on while mail waits.
+     * WP-cron request whose budget is already spent claims nothing. Two failed sends in a row stop
+     * it and start an outage wait (BACKOFF_OPTION), during which no drain claims anything. Returns
+     * array(sent, failed). Schedules another run 30 s on while mail waits (at the wait's end in an
+     * outage).
      */
     public static function drain($limit = self::BATCH) {
         global $wpdb;
@@ -125,6 +136,12 @@ class RSL_Mail {
         $budget = (float) apply_filters('rsl_mail_drain_seconds', self::DRAIN_SECONDS);
         if (function_exists('wp_doing_cron') && wp_doing_cron() && self::time_left($start, $budget) < 1) {
             self::schedule_send(30);
+            return array(0, 0);
+        }
+        $backoff = self::backoff();
+        if ($backoff['until'] > time()) {
+            // An outage: nothing is tried until the wait is over.
+            self::schedule_send($backoff['until'] - time());
             return array(0, 0);
         }
         $lock = self::lock_name();
@@ -137,6 +154,8 @@ class RSL_Mail {
         $table = RSL_Database::table('outbox');
         $sent = 0;
         $failed = 0;
+        $in_a_row = 0;
+        $outage = false;
         try {
             $rows = $wpdb->get_results($wpdb->prepare(
                 "SELECT * FROM $table WHERE sent_at IS NULL AND attempts < %d ORDER BY " . (RSL_Database::schema_current() ? 'priority DESC, id' : 'id') . " LIMIT %d",
@@ -153,9 +172,15 @@ class RSL_Mail {
                 if (self::send_now($row->to_email, $row->subject, $row->body)) {
                     $wpdb->update($table, array('sent_at' => current_time('mysql'), 'last_error' => ''), array('id' => $row->id));
                     $sent++;
+                    $in_a_row = 0;
                 } else {
                     $wpdb->update($table, array('last_error' => substr(self::$last_error !== '' ? self::$last_error : 'wp_mail returned false', 0, 255)), array('id' => $row->id));
                     $failed++;
+                    $in_a_row++;
+                    if ($in_a_row >= 2) {
+                        $outage = true; // one bad address fails alone; two in a row look like the mail service
+                        break;
+                    }
                 }
                 if (self::time_left($start, $budget) < 1) {
                     break;
@@ -166,10 +191,24 @@ class RSL_Mail {
                 $wpdb->query($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $lock));
             }
         }
+        if ($outage) {
+            $n = $backoff['n'] + 1;
+            $wait = (int) min(self::BACKOFF_MAX, self::BACKOFF_FIRST * pow(2, min(10, $n - 1)));
+            update_option(self::BACKOFF_OPTION, array('until' => time() + $wait, 'n' => $n), false);
+            self::schedule_send($wait);
+        } elseif ($sent > 0 && $backoff['n'] > 0) {
+            delete_option(self::BACKOFF_OPTION);
+        }
         if (self::counts()['queued'] > 0) {
             self::schedule_send(30);
         }
         return array($sent, $failed);
+    }
+
+    /** The outage wait as stored: array(until, n); none is until 0, n 0. */
+    public static function backoff() {
+        $b = get_option(self::BACKOFF_OPTION, array());
+        return array('until' => is_array($b) && isset($b['until']) ? (int) $b['until'] : 0, 'n' => is_array($b) && isset($b['n']) ? (int) $b['n'] : 0);
     }
 
     /**
@@ -200,7 +239,7 @@ class RSL_Mail {
         return $left;
     }
 
-    /** The outbox lock's name for this site (GET_LOCK names are server-wide: a staging copy beside live never shares it). */
+    /** The outbox lock's name for this site (GET_LOCK names are server-wide: another site on the same database server never shares it). */
     public static function lock_name() {
         global $wpdb;
         return self::LOCK_PREFIX . substr(md5((defined('DB_NAME') ? DB_NAME : '') . '|' . $wpdb->prefix), 0, 16);

@@ -9,10 +9,13 @@
  * '' so later improvements to the built-in still reach it.
  *
  * Generic on purpose: an entry has group, label, to, when, switch, subject,
- * body, values, lines and shapes. A later version moves one of the other
- * league emails in by adding its entry and building it through render();
- * nothing about the storage or the screen changes. The greeting and the
- * sign-off are added by RSL_Mail::letter(), never written here.
+ * body, values, lines and shapes, and may have sample (what builds its
+ * previews and test sends; the fixtures emails' made-up night when there is
+ * none). A later version moves one of the other league emails in by adding
+ * its entry (with its own sample when its values aren't the fixtures emails')
+ * and building it through render(); nothing about the storage or the screen
+ * changes. The greeting and the sign-off are added by RSL_Mail::letter(),
+ * never written here.
  *
  * Options (autoload off): TEXT_OPTION array('emails' => key => array(subject,
  * body), 'lines' => key => text), '' = built-in; SWITCH_OPTION switch => 0|1,
@@ -101,7 +104,7 @@ class RSL_Mail_Texts {
         $first = array('player' => 'Player', 'captain' => 'Captain');
         $emails = array(
             'fx_game' => array('group' => 'weekly', 'label' => 'One game', 'switch' => 'fixtures',
-                'to' => 'Every player on a team with one game that night. The captain gets the captain\'s copy.',
+                'to' => 'Every player on a team with one game that night. Players who turned the weekly email off don\'t get it; the captain always does, as the captain\'s copy.',
                 'when' => '15 minutes after the night is published, and when someone joins the team after that.',
                 'subject' => '{round}, {short_date}: {team} v {opponent} at {time}',
                 'body' => "{team} plays {opponent} at {time} on {date}, on {court} at {venue}.\n\nYour team page:\n{team_page}\n\n{cutoff_line}\n\n{money_line}\n\n{rego_line}\n\n{captain_lines}\n\n{fixtures_line}\n\n{opt_out_line}",
@@ -109,7 +112,7 @@ class RSL_Mail_Texts {
                 'lines' => array('cutoff_line', 'money_line', 'rego_line', 'captain_lines', 'fixtures_line', 'opt_out_line'),
                 'shapes' => $first),
             'fx_double' => array('group' => 'weekly', 'label' => 'Two or more games', 'switch' => 'fixtures',
-                'to' => 'Every player on a team with two or more games that night, all of them on.',
+                'to' => 'Every player on a team with two or more games that night, all of them on. Players who turned the weekly email off don\'t get it; the captain always does.',
                 'when' => '15 minutes after the night is published, and when someone joins the team after that.',
                 'subject' => '{round}, {short_date}: {team} has {game_count} games',
                 'body' => "{team} has {game_count} games on {date}:\n{games}\n\nEach game is a game fee, so that's {games_fees} for the night.\n\nYour team page:\n{team_page}\n\n{cutoff_line}\n\n{money_line}\n\n{rego_line}\n\n{captain_lines}\n\n{fixtures_line}\n\n{opt_out_line}",
@@ -117,7 +120,7 @@ class RSL_Mail_Texts {
                 'lines' => array('cutoff_line', 'money_line', 'rego_line', 'captain_lines', 'fixtures_line', 'opt_out_line'),
                 'shapes' => $first),
             'fx_sit' => array('group' => 'weekly', 'label' => 'Sits out', 'switch' => 'fixtures',
-                'to' => 'Every player on a team that was in the draw and has no game.',
+                'to' => 'Every player on a team that was in the draw and has no game. Players who turned the weekly email off don\'t get it; the captain always does.',
                 'when' => '15 minutes after the night is published, and when someone joins the team after that.',
                 'subject' => '{round}, {short_date}: {team} sits out',
                 'body' => "{team} has no game in {round} on {date}: it sits out that night.\n\n{teams_in_draw} {division} teams are in the draw for that night and {teams_playing} of them have a game. Teams take turns to sit out over the season. A team that sits out pays no game fee and is given the {points} turn-up Season Points.\n\n{about_line}\n\nYour team page:\n{team_page}\n\n{money_line}\n\n{rego_line}\n\n{captain_lines}\n\n{fixtures_line}\n\n{opt_out_line}",
@@ -125,8 +128,8 @@ class RSL_Mail_Texts {
                 'lines' => array('about_line', 'money_line', 'rego_line', 'captain_lines', 'fixtures_line', 'opt_out_line'),
                 'shapes' => $first),
             'fx_week_off' => array('group' => 'weekly', 'label' => 'Week off', 'switch' => 'fixtures',
-                'to' => 'Every player on a team with a week off that night.',
-                'when' => '15 minutes after the night is published.',
+                'to' => 'Every player on a team with a week off that night. Players who turned the weekly email off don\'t get it; the captain always does.',
+                'when' => '15 minutes after the night is published, and when someone joins the team after that.',
                 'subject' => '{round}, {short_date}: {team} has the week off',
                 'body' => "{team} has the week off: no game in {round} on {date}, and no game fee.\n\nYour team page:\n{team_page}\n\n{money_line}\n\n{rego_line}\n\n{captain_lines}\n\n{opt_out_line}",
                 'values' => $c,
@@ -141,16 +144,16 @@ class RSL_Mail_Texts {
                 'lines' => array('owing_line', 'rego_line', 'captain_lines'),
                 'shapes' => $first),
             'fx_late' => array('group' => 'weekly', 'label' => 'Joined after the draw', 'switch' => 'fixtures',
-                'to' => 'Every player on a team that joined the league after the night\'s fixtures were made.',
-                'when' => '15 minutes after the night is published, or a few minutes after the team is approved or added.',
+                'to' => 'Every player on a team that joined the league after the night\'s fixtures were made. Players who turned the weekly email off don\'t get it; the captain always does.',
+                'when' => '15 minutes after the night is published, or a few minutes after the team is approved or added, and when someone joins the team after that.',
                 'subject' => '{round}, {short_date}: no game for {team}',
                 'body' => "{team} joined the league after the {round} fixtures were made, so it has no game on {date}.\n\n{next_line}\n\nYour team page:\n{team_page}\n\n{money_line}\n\n{rego_line}\n\n{captain_lines}\n\n{opt_out_line}",
                 'values' => $c,
                 'lines' => array('next_line', 'money_line', 'rego_line', 'captain_lines', 'opt_out_line'),
                 'shapes' => $first),
             'fx_no_games' => array('group' => 'weekly', 'label' => 'No games in the division', 'switch' => 'fixtures',
-                'to' => 'Every player on a team whose division has no games that night.',
-                'when' => '15 minutes after the night is published.',
+                'to' => 'Every player on a team whose division has no games that night. Players who turned the weekly email off don\'t get it; the captain always does.',
+                'when' => '15 minutes after the night is published, and when someone joins the team after that.',
                 'subject' => '{round}, {short_date}: no {division} games',
                 'body' => "There are no {division} games in {round} on {date}, so {team} has no game and no game fee that night.\n\nYour team page:\n{team_page}\n\n{money_line}\n\n{rego_line}\n\n{captain_lines}\n\n{opt_out_line}",
                 'values' => $c,
@@ -213,16 +216,16 @@ class RSL_Mail_Texts {
                 'lines' => array('back_line', 'fee_line', 'cutoff_line'),
                 'shapes' => array('them' => 'Other team', 'us' => 'Own team')),
             'cm_out' => array('group' => 'cant', 'label' => 'No game, pulled out', 'switch' => 'cant_make',
-                'to' => 'Every player on a team that pulled out and whose game the league then removed.',
-                'when' => 'A few minutes after the night is published again.',
+                'to' => 'Someone on a team that told the league it can\'t make the night, once the league has taken its game out of the fixtures, who had no earlier email about the night: usually someone new to the team, or the whole team when it comes before the night\'s first emails. Everyone who had an earlier email gets Changed instead, with the line Now: no game, pulled out.',
+                'when' => 'A few minutes after the night is published without the team\'s game, and when someone joins the team after that.',
                 'subject' => '{round}, {short_date}: no game for {team}',
                 'body' => "{team} told the league it can't make {round} on {date}, so it has no game that night.\n\nYour team page:\n{team_page}\n\n{money_line}\n\n{captain_lines}",
                 'values' => $c,
                 'lines' => array('money_line', 'captain_lines'),
                 'shapes' => $first),
             'ref_jobs_open' => array('group' => 'jobs', 'label' => 'Ref jobs', 'switch' => 'ref_jobs',
-                'to' => 'Every approved referee and every court supervisor.',
-                'when' => '15 minutes after the night is published, once a night. Only for the current season.',
+                'to' => 'Every approved referee and every court supervisor, except anyone who turned it off on their league page.',
+                'when' => '15 minutes after the night is published, once a night. A night in a season that isn\'t the current one waits until that season is made current (the Ref Jobs page shows the current season only). If the night is taken down before someone\'s email went, it goes to them when the night is published again.',
                 'subject' => 'Ref jobs for {round}, {short_date}',
                 'body' => "The {round} fixtures for {date} are out.\n\n{ref_jobs_line}\n\n{supervisor_jobs_line}\n\n{jobs_none_line}\n\nGo to Ref Jobs:\n{ref_jobs_page}\n\n{jobs_opt_out_line}",
                 'values' => self::JOBS_COMMON,
@@ -354,16 +357,18 @@ class RSL_Mail_Texts {
                 'Also off: {also_off}.', array_merge($c, array('also_off'))),
             'still_on' => $l('cant', 'Still on', 'still_on_line', 'The team has another game that night still on.',
                 'Still on that night: {still_on}.', array_merge($c, array('still_on'))),
-            'another_game' => $l('cant', 'Another game', 'another_game_line', 'Weekly fixtures emails are switched on (another game means a change to the fixtures, which is emailed).',
-                'If the league puts another game for {team} in the fixtures, you\'ll get an email about it.', $c),
+            'another_game' => $l('cant', 'Another game', 'another_game_line', 'Weekly fixtures emails are switched on and the night hasn\'t started (another game means a change to the fixtures, which is emailed; once the night has started, only can\'t-make-it emails go).',
+                'If the league puts another game for {team} in the fixtures before the night starts, you\'ll get an email about it.', $c),
             'told' => $l('cant', 'Who is told', 'told_line', 'The other teams are emailed that the game is off.',
                 'We\'re emailing {told_teams} to say so.', array_merge($c, array('told_teams'))),
             'fee_late' => $l('cant', 'Late fee', 'fee_line', 'The team pulled out after the free cut-off and pays a late fee.',
                 '{team} pulled out after the free cut-off, so it pays both teams\' game fees: {late_fee_total}, on the team balance.', array_merge($c, array('late_fee_total', 'fee'))),
             'fee_free' => $l('cant', 'No late fee', 'fee_line', 'The team pulled out before the free cut-off.',
                 '{team} pulled out before the free cut-off, so there\'s no late fee, and no game fee for a game that\'s off.', array_merge($c, array('fee'))),
-            'fee_other_first' => $l('cant', 'The other team was out first', 'fee_line', 'Late, but every game it left was already off.',
+            'fee_other_first' => $l('cant', 'The other team was out first', 'fee_line', 'Late, with one game, and the other team had already pulled out of it.',
                 'The other team had already pulled out, so there\'s no late fee.', array_merge($c, array('fee'))),
+            'fee_others_first' => $l('cant', 'The other teams were out first', 'fee_line', 'Late, with two or more games, and every other team had already pulled out.',
+                'The other teams had already pulled out, so there\'s no late fee.', array_merge($c, array('fee'))),
             'take_back' => $l('cant', 'Taking it back', 'take_back_line', 'The captain\'s copy, while the can\'t-make-it can still be taken back.',
                 'If {team} can play after all, press We can make it after all on the team page. That works until the league marks it sorted or the night starts.', $c),
             'back_them' => $l('cant', 'Back on: the other team', 'back_line', 'The other team\'s can\'t-make-it was withdrawn.',
@@ -384,7 +389,24 @@ class RSL_Mail_Texts {
             'jobs_none' => $l('jobs', 'Nothing open', 'jobs_none_line', 'Nothing the reader can claim is open.',
                 'The jobs you can claim that night are all taken.', $j),
         );
+        // The game lines build more than {games} (builds(): every value a line is part of): the games
+        // still on in Game off, the other games off in it, and what the team had before a change.
+        // never_in: emails a line can't reach through what it builds (Two or more games has every game on).
+        $lines['game_line']['builds'] = array('games', 'still_on', 'was');
+        $lines['game_line_off']['builds'] = array('games', 'also_off', 'was');
+        $lines['game_line_off']['never_in'] = array('fx_double');
+        $lines['game_line_pulled']['builds'] = array('games', 'was');
+        $lines['game_line_pulled']['never_in'] = array('fx_double');
         return $lines;
+    }
+
+    /** Every value (or line placeholder) a line is part of: its 'builds', else the one it fills. */
+    public static function builds($line_key) {
+        $lines = self::lines();
+        if (!isset($lines[$line_key])) {
+            return array();
+        }
+        return isset($lines[$line_key]['builds']) ? array_values((array) $lines[$line_key]['builds']) : array($lines[$line_key]['fills']);
     }
 
     /** What each value placeholder means (the screen lists these beside each box). */
@@ -433,7 +455,7 @@ class RSL_Mail_Texts {
             'back_fees' => 'The game fees back on the balance',
             'late_fee_total' => 'The late fees the can\'t-make-it carries',
             'back_team' => 'The team whose can\'t-make-it was withdrawn',
-            'rego_cost' => 'What the shop sells: $15 for 2026 Post-season or $40 for a year',
+            'rego_cost' => 'What the shop sells: $15 for 2026 Post-season or $40 for 12 months',
             'names' => 'First names of teammates not cleared to play',
             'ref_jobs_page' => 'The Ref Jobs page for the night (its own line, under a short line ending in a colon, becomes the button)',
             'open_count' => 'Games without a ref',
@@ -447,26 +469,34 @@ class RSL_Mail_Texts {
         );
     }
 
-    /** Line placeholder => the line keys that can fill it (the screen's links to their cards). */
+    /** Placeholder => the line keys that build it (the screen's links to their cards): {games}, {still_on} and {was} lead to the game lines. */
     public static function line_sources() {
         $out = array();
-        foreach (self::lines() as $key => $line) {
-            $out[$line['fills']][] = $key;
+        foreach (array_keys(self::lines()) as $key) {
+            foreach (self::builds($key) as $name) {
+                $out[$name][] = $key;
+            }
         }
         return $out;
     }
 
-    /** Which emails each line is used in: line key => list of email keys (through what it fills). */
+    /** Which emails each line is used in: line key => list of email keys (through every value it builds). */
     public static function used_in($line_key) {
         $lines = self::lines();
         if (!isset($lines[$line_key])) {
             return array();
         }
-        $fills = $lines[$line_key]['fills'];
+        $never = isset($lines[$line_key]['never_in']) ? (array) $lines[$line_key]['never_in'] : array();
         $out = array();
         foreach (self::emails() as $key => $e) {
-            if (in_array($fills, $e['lines'], true) || in_array($fills, $e['values'], true) || self::fills_inside($fills, $e)) {
-                $out[] = $key;
+            if (in_array($key, $never, true)) {
+                continue;
+            }
+            foreach (self::builds($line_key) as $fills) {
+                if (in_array($fills, $e['lines'], true) || in_array($fills, $e['values'], true) || self::fills_inside($fills, $e)) {
+                    $out[] = $key;
+                    break;
+                }
             }
         }
         return $out;
@@ -558,13 +588,14 @@ class RSL_Mail_Texts {
     }
 
     /**
-     * Save an email's subject and message (already unslashed and sanitised by the screen). Text the
-     * same as the built-in is stored as ''. True, or WP_Error('rsl_wording') with the problems
-     * (data 'problems'); nothing is written when any problem is found.
+     * Save an email's subject and message (the screen unslashes and sanitises them first; this
+     * refuses anything that isn't plain text, whoever calls it). Text the same as the built-in is
+     * stored as ''. True, or WP_Error('rsl_wording') with the problems (data 'problems'); nothing is
+     * written when any problem is found.
      */
     public static function save_email($key, $subject, $body) {
         $emails = self::emails();
-        $problems = self::email_problems($key, $subject, $body);
+        $problems = array_merge(self::email_problems($key, $subject, $body), self::plain_problems($subject, 'subject'), self::plain_problems($body, 'body'));
         if ($problems) {
             return new WP_Error('rsl_wording', 'That wasn\'t saved.', array('problems' => $problems));
         }
@@ -587,7 +618,7 @@ class RSL_Mail_Texts {
     /** Save a line. As save_email(). */
     public static function save_line($key, $text) {
         $lines = self::lines();
-        $problems = self::line_problems($key, $text);
+        $problems = array_merge(self::line_problems($key, $text), self::plain_problems($text, 'line'));
         if ($problems) {
             return new WP_Error('rsl_wording', 'That wasn\'t saved.', array('problems' => $problems));
         }
@@ -639,6 +670,28 @@ class RSL_Mail_Texts {
             return array('That line no longer exists. Reload the page.');
         }
         return array_values(array_unique(self::problems(self::normalise($text), $lines[$key]['values'], array(), $lines[$key]['label'], 'line')));
+    }
+
+    /**
+     * The data rule behind the screen's own sanitising: saved wording is plain text. A sentence when
+     * sanitize_text_field() (a subject) or sanitize_textarea_field() (a message or a line) would
+     * change the text beyond its line endings, trailing spaces and, in a subject, runs of spaces.
+     */
+    private static function plain_problems($text, $where) {
+        $text = (string) $text;
+        if (trim($text) === '' || !function_exists('sanitize_text_field')) {
+            return array();
+        }
+        if ($where === 'subject') {
+            $same = trim(preg_replace('/[\r\n\t ]+/', ' ', $text)) === sanitize_text_field($text);
+        } else {
+            $same = self::normalise($text) === self::normalise(sanitize_textarea_field($text));
+        }
+        if ($same) {
+            return array();
+        }
+        $what = $where === 'subject' ? 'The subject' : ($where === 'line' ? 'A line' : 'The message');
+        return array($what . ' is plain text: no HTML tags, and no codes like %20.');
     }
 
     /** Line endings to \n, trailing spaces off each line, the whole trimmed (how saved text is compared and stored). */
@@ -827,6 +880,17 @@ class RSL_Mail_Texts {
     // Preview shapes and sample data (made up: no member data, no real team)
     // ------------------------------------------------------------------
 
+    /**
+     * What builds an email's previews and test sends from made-up data: the entry's 'sample' (a
+     * callable taking the key and the shape and returning array(subject, body) without the greeting,
+     * or null), else the fixtures emails' samples (RSL_Fixture_Mail::sample_email(): Block Party,
+     * its games, money and cut-off). An email moved in later with values of its own brings its own.
+     */
+    private static function sampler($key) {
+        $emails = self::emails();
+        return isset($emails[$key]['sample']) && is_callable($emails[$key]['sample']) ? $emails[$key]['sample'] : array('RSL_Fixture_Mail', 'sample_email');
+    }
+
     /** The preview shapes of an email: shape key => label. */
     public static function shapes($key) {
         $emails = self::emails();
@@ -842,7 +906,7 @@ class RSL_Mail_Texts {
         $before = self::$draft;
         self::$draft = is_array($draft) ? $draft : null;
         try {
-            $made = RSL_Fixture_Mail::sample_email($key, $shape);
+            $made = call_user_func(self::sampler($key), $key, $shape);
         } finally {
             self::$draft = $before;
         }
@@ -899,7 +963,7 @@ class RSL_Mail_Texts {
         try {
             foreach (self::emails() as $key => $e) {
                 foreach (array_keys($e['shapes']) as $shape) {
-                    RSL_Fixture_Mail::sample_email($key, $shape);
+                    call_user_func(self::sampler($key), $key, $shape);
                 }
             }
             $values = self::$seen;

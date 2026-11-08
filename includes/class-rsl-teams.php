@@ -99,6 +99,26 @@ class RSL_Teams {
     // ------------------------------------------------------------------
 
     /**
+     * Why a (sanitised, trimmed, non-empty) team name can't be used, or '' (0.24.0 review). A team's
+     * name goes into other teams' emails (the fixtures emails name the opponent), whose club look
+     * turns every web address into a link and a line starting with # or > into a heading or a note
+     * box: so a name holds no web address and starts with neither. Pure.
+     */
+    public static function name_problem($name) {
+        $name = (string) $name;
+        if ((function_exists('mb_strlen') ? mb_strlen($name, 'UTF-8') : strlen($name)) > 100) {
+            return 'Team names can be up to 100 characters.';
+        }
+        if (strpos($name, '://') !== false || stripos($name, 'www.') !== false) {
+            return 'A team name can\'t hold a web address.';
+        }
+        if (in_array(substr(ltrim($name), 0, 1), array('#', '>'), true)) {
+            return 'A team name can\'t start with # or >.';
+        }
+        return '';
+    }
+
+    /**
      * Create a team. $args: name, division, colour (navy when none), level, status, applied_by,
      * avatar_seed (the robot a captain chose when applying, or the old team's for roll_over(),
      * when it's a valid seed; else a new random one, RSL_Avatars). Its avatar starts at stage 1
@@ -114,8 +134,8 @@ class RSL_Teams {
         if ($name === '') {
             return new WP_Error('rsl_name', 'A team needs a name.');
         }
-        if (mb_strlen($name) > 100) {
-            return new WP_Error('rsl_name', 'Team names can be up to 100 characters.');
+        if (($why = self::name_problem($name)) !== '') {
+            return new WP_Error('rsl_name', $why);
         }
         $division = isset($args['division']) && isset(self::DIVISIONS[$args['division']]) ? $args['division'] : 'ranked';
         $colour = isset($args['colour']) ? sanitize_hex_color($args['colour']) : '';
@@ -873,6 +893,9 @@ class RSL_Teams {
             $name = trim(sanitize_text_field($args['name']));
             if ($name === '') {
                 return new WP_Error('rsl_name', 'A team needs a name.');
+            }
+            if (($why = self::name_problem($name)) !== '') {
+                return new WP_Error('rsl_name', $why);
             }
             $other = self::find_by_name($team->season, $name);
             if ($other && intval($other->id) !== intval($team->id)) {
