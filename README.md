@@ -6,6 +6,150 @@ nights, automatic fixtures, results, ratings and ladders, referees and a
 live scoreboard, and team balances. Still to come: the sub list and
 finals (see `CLAUDE.md`).
 
+## Fixtures emails (0.24.0)
+
+Club decisions, 8 Nov 2026. Until now the league sent no email once a
+season was running. Now each player is emailed about their own team's
+night when its fixtures are published, a team hears when the other team
+pulls out, and refs and supervisors hear when a night's jobs are out.
+Every one of these emails can be changed in Social League → Emails.
+
+**The weekly email.** 15 minutes after a night is published, every current
+player on every active team in that season gets one email about their own
+team's night (one each, at their own address; under-18s too, until the
+club decides about parents). What it says depends on the team:
+
+- one game: the time, court, venue and the other team's name;
+- two or more games: each game, and that each game is a game fee, so two
+  games are two fees;
+- sits out: how many teams in its division are in that night's draw and
+  how many of them play (never the sit-out maths the admin screens show);
+- week off;
+- left out for owing: it owed more than the limit when the fixtures were
+  made, what it owes now, and what to pay to be in the next draw;
+- joined after the draw: it goes into the next draw;
+- no games in its division that night.
+
+On a finals night only teams with a game are emailed. No email says home
+or away, carries a result or the ladder, or says "this week": each names
+the night by its round and date, as a night may be published early. The
+captain's copy adds the captain's can't-make-it line, the first names of
+teammates not cleared to play (nothing about why), and "asked for two
+games, got one" when that happened. Each player's copy has their own rego
+line when they aren't cleared, naming what the shop sells for that season
+(the season rego only while that season is open for sign-up). The money
+line (what the team owes, and what to pay before the next draw when it's
+over the limit) goes to every player, as anyone on the team can pay.
+
+**Publish, unpublish, change.**
+
+- Unpublish within the 15 minutes and nobody is emailed. Fix it and
+  publish again: the emails are made 15 minutes after the last Publish,
+  from the final fixtures.
+- After the emails were made, only teams whose games changed hear again,
+  with what they had before.
+- Unpublish after that and the night's emails not yet sent are taken out
+  of the queue straight away (a few may go before that happens). Still
+  unpublished an hour later, the players already emailed are told the
+  fixtures are being changed; that email promises nothing more. Published
+  again, those whose games are the same are told nothing changed, the rest
+  get the change.
+- A night made a bye in Courts & Nights after its emails went: 5 minutes
+  later the teams already emailed are told it's off (with the night's note).
+  A night removed from the season's dates: the same, at the next run. A
+  night called off after it started: nothing is sent.
+- Someone who joins a team after its email went gets that night's email a
+  couple of minutes later. A team approved, added or placed after the night
+  was published gets the joined after the draw email.
+- The Fixtures screen's Publish and Unpublish notices say when the emails
+  are made and what an unpublish does; a line under each night's heading
+  says how many people were emailed, how many emails have gone and when the
+  last change was emailed. When another regular night of the season is
+  published and not started, the Publish notice says each player gets an
+  email for each night.
+
+**Can't make it.** When a captain presses Can't make it, the other team is
+emailed that the game is off and that it isn't charged for it, after a
+take-back window: 5 minutes, or 1 minute when the night starts within 6
+hours (never inside the 15 minutes after Publish). The team that pressed is
+emailed that it can't play, with the late fee when there is one; the
+captain's copy says how to take it back. Pressing We can make it after all
+within the window sends nothing; after it, both teams are told the game is
+back on (the late fee off, the game fees back on). The league contacts'
+email, the team page's confirm and the flash say who will be emailed and
+when, never that it has happened. To give the other team another game, the
+league unpublishes, changes the night and publishes again: both teams get
+the change, and the team that pulled out is told it has no game because it
+pulled out, never that it sits out. Publishing is refused while a game was
+drawn after a team's live can't-make-it. Nothing is sent about a game that
+has started.
+
+**Ref jobs.** When a night is published, every approved referee and every
+court supervisor gets one email with the players' emails: the games without
+a ref, by venue, and the venues without a supervisor, or that nothing they
+can claim is open. The Ref Jobs page shows the current season only, so a
+night in another season waits until that season is made current (Social
+League → Teams); the Publish notice says so. A republish doesn't send it
+again.
+
+**Turning emails off.** The league page has an Emails box (its address
+ends `#rsl-emails`; every weekly email links to it). A player can untick
+Email me my team's game each week. That stops only the weekly email: a
+change, a call-off, a game off or back on, being left out for owing and
+the captain's copy still come. An official can untick the ref jobs email
+there too; an official who never registered as a player sees the box,
+with that tick alone, above the register form. Both are on by default.
+
+**Social League → Emails** (league admins can use it, as every Social
+League screen): every email above, in four groups, and every line they are
+built from (the cut-off, money, rego, the captain's lines, the game lines
+and so on). Each has its subject and message (or text), the placeholders it
+can use with what they mean, the built-in wording with a button that puts
+it back in the boxes, Save, Preview what I typed, Reset to built-in and,
+for an email, Send me a test (made-up details, the saved wording, to your
+own address only, one email per preview). A box left empty uses the
+built-in wording, and wording saved the same as the built-in is stored as
+empty, so later improvements reach it. A placeholder an email can't fill is
+refused with a sentence saying so ("{opponnent} isn't something the One
+game email can fill in."). Three switches: weekly fixtures emails,
+can't-make-it emails and ref jobs emails. Switching one off stops it from
+then on; switching it back on doesn't send what was missed. The league's
+other emails (free agents, placement, invites, approvals and the league
+contacts' can't-make-it notice) aren't editable there yet.
+
+**Sending.** Every email is queued and sent in batches. Emails that change
+what a team was told go first, then captains' copies and the league's other
+emails, then players' weekly emails and ref jobs. A send run takes up to 20
+seconds and comes back 30 seconds later while mail waits, and one WP-cron
+request gives this plugin's mail work 20 seconds in all. About 400 emails
+go for a night of 40 teams; Google Workspace allows about 2,000 a day, so
+publish one night at a time (three nights at once is about 1,200). Live has
+no server cron: WP-cron runs only on page views the page cache doesn't
+answer, so on a quiet evening a can't-make-it email can wait for the next
+one. A server cron calling `wp-cron.php` every few minutes removes the
+wait; that is a hosting step, not code.
+
+**Page caches.** Each run that records new emails fires
+`do_action('rsl_fixtures_out', $night_id)`, for a site snippet to purge
+cached pages. Until a cache refreshes, a logged-out visitor can see the old
+fixtures.
+
+**Staging.** A copy imported from live carries live's queued nights and
+would make their emails. Keep WP Mail SMTP's do-not-send on there.
+
+Version notes: schema 15 adds `outbox.priority`. On update, every night
+already published is recorded as emailed, quietly, so nothing is sent
+about it; a later change to it is emailed as a change. Dev: the classes are
+`RSL_Fixture_Mail` (the runs), `RSL_Mail_Texts` (the wording) and
+`RSL_Admin_Emails` (the screen); the player's choices are user meta
+(`rsl_mail_weekly_off`, `rsl_mail_jobs_off`). Tests:
+`dev/tests/test-fixture-mail.php` (its pure part also runs with plain
+`php`) and `dev/tests/test-mail-texts.php`; `test-mail`, `test-fixtures`,
+`test-requests`, `test-courts`, `test-teams` and `test-league-admin`
+follow. A test's mail hold (`dev/lib-mail-stop.php`) holds the fixtures
+runs too, and its release settles the nights the test published, so they
+are never emailed later.
+
 ## The robot count is for screen readers only (0.23.5)
 
 The chooser's "Robot 31." line is hidden on screen (sighted captains can
@@ -1682,6 +1826,8 @@ changed for people:
   before the night by default) neither team in that game pays; after it
   the withdrawing team pays both fees ($150) and the opponent pays nothing.
   "We can make it after all" undoes it. Admins see free/late on the night.
+  Since 0.24.0 the other team is emailed that the game is off, after a
+  short take-back window (see Fixtures emails, 0.24.0).
 - **Top-ups:** any player on the team pays any amount on the team page
   (what's owing, next game, rest of the season, or other) through the
   club's WooCommerce checkout — a placeholder product (Published, catalog
@@ -1742,7 +1888,9 @@ changed for people:
     never a third meeting).
   - **Can't make it** — after fixtures are out; emails the league admin
     and shows on that night in Social League → Fixtures with **Mark
-    handled** (the automatic replacement offer comes later).
+    handled** (the automatic replacement offer comes later). Since 0.24.0
+    the other team is emailed that the game is off, and the team that
+    pressed it that it can't play, after a short take-back window.
   One live request per team per night; week off / two games can be
   withdrawn until fixtures are out. Requests are visible only to the
   team's members and admins.

@@ -519,6 +519,20 @@ class RSL_Portal {
                 self::flash(is_wp_error($result) ? 'error' : 'success', is_wp_error($result) ? $result->get_error_message() : 'Your details are saved.');
                 return $back;
 
+            case 'email_prefs':
+                // The Emails card (0.24.0): the signed-in person's own choices only. A tick the form didn't
+                // show is never changed (an unregistered official's card has the ref jobs tick alone).
+                $prefs = array();
+                if (!empty($post['weekly_shown'])) {
+                    $prefs['weekly'] = !empty($post['weekly']);
+                }
+                if (!empty($post['jobs_shown']) && RSL_Officials::is_official($user_id)) {
+                    $prefs['jobs'] = !empty($post['jobs']);
+                }
+                RSL_Players::set_mail_prefs($user_id, $prefs);
+                self::flash('success', 'Your email choices are saved.');
+                return $back . '#rsl-emails';
+
             case 'join':
                 $team = RSL_Teams::join_by_code($user_id, $code);
                 if (!is_wp_error($team)) {
@@ -900,6 +914,10 @@ class RSL_Portal {
             $this->render_logged_out($invited_to);
         } elseif (!RSL_Players::is_registered($user_id)) {
             echo self::take_flash();
+            // A supervisor added by email who never registered still gets the ref jobs email (0.24.0): the way to turn it off.
+            if (RSL_Officials::is_official($user_id)) {
+                echo self::emails_card($user_id, false);
+            }
             $this->render_register($invited_to ? $code : '', $invited_to, $user_id);
         } else {
             echo self::take_flash();
@@ -1277,11 +1295,43 @@ class RSL_Portal {
             <?php endif; ?>
         <?php endforeach; ?>
 
+        <?php echo self::emails_card($user_id, true); ?>
+
         <details class="rsl-card">
             <summary><strong>My details</strong></summary>
             <form method="post" class="rsl-form"><?php echo self::fields('update_details'); ?><?php echo self::experience_fields($player); ?><?php echo self::ref_field($user_id); ?><button type="submit" class="rsl-btn">Save</button></form>
         </details>
         <?php
+    }
+
+    /**
+     * The Emails card (0.24.0, #rsl-emails: the address the emails' "turn it off" lines point to):
+     * a registered player's weekly email tick, and an official's ref jobs tick
+     * (RSL_Officials::is_official()); both on unless the person turned them off
+     * (RSL_Players::mail_prefs()). $registered false: an official who never registered, the jobs
+     * tick only. Each tick is posted with a *_shown field, so process() changes only what the form
+     * showed. A closed box that opens when the address ends #rsl-emails.
+     */
+    private static function emails_card($user_id, $registered) {
+        $official = RSL_Officials::is_official($user_id);
+        if (!$registered && !$official) {
+            return '';
+        }
+        $prefs = RSL_Players::mail_prefs($user_id);
+        $html = '<details class="rsl-card rsl-emails-card" id="rsl-emails"><summary><strong>Emails</strong></summary>'
+            . '<form method="post" class="rsl-form">' . self::fields('email_prefs');
+        if ($registered) {
+            $html .= '<input type="hidden" name="weekly_shown" value="1">'
+                . '<label class="rsl-check"><input type="checkbox" name="weekly" value="1"' . checked($prefs['weekly'], true, false) . '> Email me my team\'s game each week</label>'
+                . '<p class="rsl-hint">This stops only the weekly email. You\'ll still hear if your game changes or is called off, or if your team is left out for owing money. Captains always get it.</p>';
+        }
+        if ($official) {
+            $html .= '<input type="hidden" name="jobs_shown" value="1">'
+                . '<label class="rsl-check"><input type="checkbox" name="jobs" value="1"' . checked($prefs['jobs'], true, false) . '> Email me when a night\'s fixtures are out, with the ref jobs</label>';
+        }
+        $html .= '<button type="submit" class="rsl-btn">Save</button></form></details>'
+            . '<script>(function () { var d = document.getElementById("rsl-emails"); if (d && location.hash === "#rsl-emails") { d.open = true; } })();</script>';
+        return $html;
     }
 
     /**
@@ -1690,6 +1740,8 @@ class RSL_Portal {
             .rsl-rego-season { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 6px 6px 0; }
             .rsl-season-pick { font-weight: 600; }
             .rsl-season-pick select { margin-left: 4px; max-width: 100%; }
+            .rsl-portal .rsl-emails-card .rsl-check { margin: 10px 0 2px; font-weight: 600; }
+            .rsl-portal .rsl-emails-card .rsl-hint { margin: 0 0 10px 0; }
             ' . RSL_Avatars::css() . '
         </style>' . (class_exists('RSL_Portal_FA') ? RSL_Portal_FA::styles() : '');
     }

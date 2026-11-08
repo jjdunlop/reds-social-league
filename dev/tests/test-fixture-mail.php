@@ -19,7 +19,10 @@
  * first run (one row per current member, keys, priorities, what the bodies say, the button,
  * the fixtures line, privacy, no home or away, a second run queues nothing), every kind (sits
  * out with the counts, week off, owing, joined after the draw, no division games, two games,
- * finals), clearance and the rego line, money, the opt-out, a late joiner and a team approved
+ * finals), clearance and the rego line, money, the opt-out and the league page's Emails card (a
+ * registered player's weekly tick, an unregistered supervisor's ref jobs tick above the register
+ * form, a save changing only what the form showed), the Fixtures screen's line (before the run,
+ * after it, after changes), a late joiner and a team approved
  * after Publish, unpublish inside the window, remakes (v2 to the teams that changed, before the
  * change, an unsent row withdrawn, A to B to A), can't make it (both teams, the told line over a
  * split run, handled, withdrawn before and after, a double-header both ways, both teams pulling
@@ -567,6 +570,13 @@ $check('no body names a member of another team or holds an email address; none s
 $n_rows = $count('fx:' . $N0->id . ':');
 $go($N0->id);
 $check('a second run queues nothing', $count('fx:' . $N0->id . ':') === $n_rows);
+$who = array();
+foreach ($rows('fx:' . $N0->id . ':') as $r) {
+    $who[explode(':', $r->dedupe)[4]] = true;
+}
+$line = RSL_Fixture_Mail::status_line(RSL_Courts::get_night($N0->id));
+$check('the Fixtures screen\'s line after the run: how many people were emailed and how many have gone, no change yet',
+    $line === 'Emailed ' . count($who) . ' people about this night (0 sent so far).', $line);
 $check('the asks due is cleared after the run', RSL_Fixture_Mail::ask($N0->id)['due'] === 0);
 
 // --- 12. Every kind ---------------------------------------------------------------------------
@@ -753,6 +763,14 @@ $go($N2->id);
 $check('A to B to A is version 3', $state_v($N2->id, $A) === 3 && $mail($N2->id, $A, 3, $p['A1'])
     && strpos($mail($N2->id, $A, 3, $p['A1'])->body, 'Before the change: 7pm on Court 1 at ' . $hall_name . ' v ' . $nm('C') . '.') !== false);
 $sent('fx:' . $N2->id . ':');
+$who = array();
+foreach ($rows('fx:' . $N2->id . ':') as $r) {
+    $who[explode(':', $r->dedupe)[4]] = true;
+}
+$line = RSL_Fixture_Mail::status_line(RSL_Courts::get_night($N2->id));
+$check('the Fixtures screen\'s line after changes: the people, every row sent, and when the last change was emailed',
+    strpos($line, 'Emailed ' . count($who) . ' people about this night (' . $count('fx:' . $N2->id . ':') . ' sent so far), last change emailed ') === 0
+    && substr($line, -1) === '.', $line);
 
 // --- 16. Can't make it (night 2) --------------------------------------------------------------
 $game($N1, $T['A'], $T['B'], 1, '19:00');
@@ -1194,6 +1212,63 @@ $ask_set(2000000000, array('due' => 0, 'date' => date('Y-m-d', strtotime($today 
 RSL_Fixture_Mail::hourly();
 $check('the hourly job forgets a night more than two days gone', RSL_Fixture_Mail::ask(2000000000) === null);
 
+// --- 15. The league page's Emails card ----------------------------------------------------------
+$portal = new RSL_Portal();
+$view = function ($as) use ($portal) {
+    wp_set_current_user($as);
+    $_GET = array();
+    RSL_Portal::flush_menu_state();
+    delete_transient(RSL_Portal::FLASH_PREFIX . $as);
+    return (string) $portal->render();
+};
+$front = function ($as, $fields) {
+    wp_set_current_user($as);
+    delete_transient(RSL_Portal::FLASH_PREFIX . $as);
+    $to = RSL_Portal::process(array_merge(array('rsl_nonce' => wp_create_nonce('rsl_front')), $fields));
+    $f = get_transient(RSL_Portal::FLASH_PREFIX . $as);
+    delete_transient(RSL_Portal::FLASH_PREFIX . $as);
+    return array((string) $to, is_array($f) ? (string) $f['message'] : '');
+};
+$card = function ($html) {
+    $a = strpos($html, 'id="rsl-emails"');
+    $b = $a === false ? false : strpos($html, '</details>', $a);
+    return $a === false || $b === false ? '' : substr($html, $a, $b - $a);
+};
+$ticked = function ($html, $name) { return strpos($html, 'name="' . $name . '" value="1" checked=\'checked\'') !== false; };
+$reg = RSL_Players::register($p['A2'], array('level' => 'social', 'years' => '1to3'));
+RSL_Players::set_mail_prefs($p['A2'], array('weekly' => true, 'jobs' => true));
+$c = $card($view($p['A2']));
+$check('the league page: a registered player has the Emails card, the weekly tick on by default, no ref jobs tick (not an official)',
+    !is_wp_error($reg) && $c !== '' && $ticked($c, 'weekly') && strpos($c, 'name="jobs"') === false
+    && strpos($c, 'Email me my team\'s game each week') !== false
+    && strpos($c, 'This stops only the weekly email. You\'ll still hear if your game changes or is called off, or if your team is left out for owing money. Captains always get it.') !== false, $c);
+list($to, $said) = $front($p['A2'], array('do' => 'email_prefs', 'weekly_shown' => '1', 'jobs_shown' => '1'));
+$check('saving with the weekly tick off: the meta is written, the flash says so, back to the card; a jobs tick from someone who isn\'t an official is ignored',
+    get_user_meta($p['A2'], RSL_Players::WEEKLY_OFF_META, true) === '1' && get_user_meta($p['A2'], RSL_Players::JOBS_OFF_META, true) === ''
+    && $said === 'Your email choices are saved.' && $to === RSL_Portal::url() . '#rsl-emails', $to . ' | ' . $said);
+$c = $card($view($p['A2']));
+$check('...and the card shows it off', $c !== '' && !$ticked($c, 'weekly') && strpos($c, 'name="weekly"') !== false);
+$front($p['A2'], array('do' => 'email_prefs', 'weekly_shown' => '1', 'weekly' => '1'));
+$check('ticked again: on (the meta gone)', get_user_meta($p['A2'], RSL_Players::WEEKLY_OFF_META, true) === '' && RSL_Players::mail_prefs($p['A2'])['weekly']);
+$front($p['A2'], array('do' => 'email_prefs'));
+$check('a form that showed no tick changes nothing', RSL_Players::mail_prefs($p['A2']) === array('weekly' => true, 'jobs' => true));
+// An unregistered supervisor (added by email): the card above the register form, the jobs tick only.
+$html = $view($sup);
+$c = $card($html);
+$check('an unregistered supervisor: the card above the register form, the ref jobs tick only, on by default',
+    !RSL_Players::is_registered($sup) && $c !== '' && $ticked($c, 'jobs') && strpos($c, 'name="weekly"') === false
+    && strpos($c, 'Email me when a night\'s fixtures are out, with the ref jobs') !== false
+    && strpos($html, 'Register for the Reds Social League') !== false && strpos($html, 'id="rsl-emails"') < strpos($html, 'Register for the Reds Social League'), $c);
+$front($sup, array('do' => 'email_prefs', 'jobs_shown' => '1', 'weekly' => '1'));
+$check('...saving it turns the ref jobs email off and never writes the weekly choice', get_user_meta($sup, RSL_Players::JOBS_OFF_META, true) === '1'
+    && get_user_meta($sup, RSL_Players::WEEKLY_OFF_META, true) === '' && !$ticked($card($view($sup)), 'jobs'));
+RSL_Players::set_mail_prefs($sup, array('jobs' => true));
+$check('someone who is neither registered nor an official has no card', $card($view($applied)) === '');
+$reg = RSL_Players::register($both, array('level' => 'social', 'years' => '1to3'));
+$c = $card($view($both));
+$check('a registered ref and supervisor: both ticks', !is_wp_error($reg) && $ticked($c, 'weekly') && $ticked($c, 'jobs'), $c);
+wp_set_current_user(0);
+
 // --- The night of today: started (8, 16, 19) --------------------------------------------------
 $now_local = current_time('timestamp');
 if (intval(date('G', $now_local)) >= 22 || intval(date('G', $now_local)) < 1) {
@@ -1276,6 +1351,7 @@ foreach ($users as $u) {
     if (is_int($u) && $u > 0) {
         $wpdb->delete(RSL_Database::table('officials'), array('user_id' => $u));
         $wpdb->delete(RSL_Database::table('regos'), array('user_id' => $u));
+        $wpdb->delete(RSL_Database::table('players'), array('user_id' => $u)); // the Emails card's registered players
     }
 }
 foreach ($saved as $opt => $value) {

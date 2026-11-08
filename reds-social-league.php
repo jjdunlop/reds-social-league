@@ -50,6 +50,7 @@ require_once RSL_PLUGIN_DIR . 'includes/class-rsl-admin-fixtures.php';
 require_once RSL_PLUGIN_DIR . 'includes/class-rsl-admin-officials.php';
 require_once RSL_PLUGIN_DIR . 'includes/class-rsl-admin-payments.php';
 require_once RSL_PLUGIN_DIR . 'includes/class-rsl-admin-free-agents.php';
+require_once RSL_PLUGIN_DIR . 'includes/class-rsl-admin-emails.php';
 
 register_activation_hook(__FILE__, 'rsl_activate');
 
@@ -130,5 +131,6 @@ function rsl_init() {
         new RSL_Admin_Officials();
         new RSL_Admin_Payments();
         new RSL_Admin_Free_Agents();
+        new RSL_Admin_Emails(); // 0.24.0: Social League > Emails
     }
 }

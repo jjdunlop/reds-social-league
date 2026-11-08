@@ -330,6 +330,27 @@ class RSL_Mail {
         return (bool) $ok;
     }
 
+    /**
+     * An email as a player would get it, for an admin preview (0.24.0, Social League > Emails): the
+     * club look's HTML, built as send_now() builds it (the same button labels, the registered
+     * player's footer line), or '' without the club look (the screen then shows the plain text).
+     * Sends nothing; never throws.
+     */
+    public static function preview_html($subject, $body) {
+        if (!self::club_look_available()) {
+            return '';
+        }
+        try {
+            $email = TeamOversight_Email::render(self::club_email($subject, $body, array(
+                'labels' => self::button_labels(),
+                'why' => self::why(array()),
+            )));
+        } catch (Throwable $t) {
+            return '';
+        }
+        return is_array($email) && isset($email['html']) ? (string) $email['html'] : '';
+    }
+
     /** The last send_now() failure message, '' after a success. */
     public static function last_error() {
         return self::$last_error;

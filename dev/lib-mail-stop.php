@@ -107,6 +107,9 @@ function rsl_dev_delete_users($users) {
         delete_transient(RSL_Portal::FLASH_PREFIX . $u);
         delete_transient(RSL_Portal::APPLY_DRAFT_PREFIX . $u);
         delete_transient(RSL_Admin::NOTICE_PREFIX . $u);
+        if (class_exists('RSL_Admin_Emails')) {
+            delete_transient(RSL_Admin_Emails::DRAFT_PREFIX . $u); // a refused save or a preview on the Emails screen (0.24.0)
+        }
         delete_transient('rsl_mail_failed_' . $u); // approve() / decline() under the stop: the email "failed"
         wp_delete_user($u);
     }

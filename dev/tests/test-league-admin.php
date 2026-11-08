@@ -5,7 +5,8 @@
  * giving and removing the role keeps an account's other roles, the Ultimate
  * Member filters (called directly, so the test passes without Ultimate
  * Member), the Dashboard rule, real league admin work through the entry
- * points the screens use (a member refused each), the shop's products left
+ * points the screens use (a member refused each; since 0.24.0 the Emails
+ * screen's wording too), the shop's products left
  * to administrators (Team Balances' top-up product, Registration's rego
  * products), the League admins screen and its actions (administrators only),
  * and a source check that nothing in includes/ reads manage_options but
@@ -42,7 +43,7 @@ $posts = array();
 $no_promote = null;
 // The shop product options and the Team Balances rules, put back exactly as they were (null: there was none).
 $options_before = array();
-foreach (array(RSL_Payments::SETTINGS_OPTION, RSL_Payments::PRODUCT_OPTION, RSL_Rego::PRODUCT_OPTION, RSL_Rego::SEASON_PRODUCT_OPTION) as $o) {
+foreach (array(RSL_Payments::SETTINGS_OPTION, RSL_Payments::PRODUCT_OPTION, RSL_Rego::PRODUCT_OPTION, RSL_Rego::SEASON_PRODUCT_OPTION, RSL_Mail_Texts::TEXT_OPTION) as $o) {
     $options_before[$o] = get_option($o, null);
 }
 $mk = function ($tag, $role = 'subscriber', $name = '') use ($suffix, &$users) {
@@ -267,6 +268,23 @@ $_GET = array();
 $check('the Teams, Registration and Team Balances screens open for a league admin, never for a member',
     strpos($teams_la, 'Social League — Teams') !== false && strpos($reg_la, 'Social League — Registration') !== false && strpos($pay_la, '<h1>Team Balances</h1>') !== false && $teams_m === '');
 
+// Social League > Emails (0.24.0): a league admin changes the wording, a member can't, and only league admins see the screen.
+$email_save = function ($subject) {
+    return RSL_Admin_Emails::process(array('rsl_nonce' => wp_create_nonce(RSL_Admin_Emails::ACTION), 'do' => 'save_email', 'key' => 'fx_game', 'subject' => $subject, 'body' => ''));
+};
+wp_set_current_user($member);
+$email_save('Member {team}');
+$n = $notice();
+$check('Emails: a member can\'t change an email\'s wording', RSL_Mail_Texts::wording('fx_game')['subject'] !== 'Member {team}' && $n['message'] === 'Security check failed — please try again.');
+wp_set_current_user($la);
+$email_save('League admin {team}');
+$n = $notice();
+$check('...a league admin can (RSL_Admin_Emails::process)', RSL_Mail_Texts::wording('fx_game')['subject'] === 'League admin {team}' && $n['type'] === 'success', $n['message']);
+$emails_la = RSL_Admin_Emails::page_html();
+wp_set_current_user($member);
+$check('...and the Emails screen opens for a league admin, never for a member', strpos($emails_la, '<h1>Emails</h1>') !== false && strpos($emails_la, 'id="email-fx_game"') !== false
+    && RSL_Admin_Emails::page_html() === '');
+
 // --- The shop's products stay with administrators -----------------------------------------------------
 $plain_product = $mk_product('plain');
 $rego_product = $mk_product('rego');
@@ -425,7 +443,9 @@ foreach (glob($dir . '*.php') as $file) {
         }
     }
 }
-$check('every Social League menu uses RSL_Access::CAP; League admins alone uses manage_options (' . count($menus) . ' menus)', count($menus) >= 9 && !in_array(false, $menus, true),
+$emails_menu = array_filter($menus, function ($ok, $where) { return $ok && strpos($where, 'class-rsl-admin-emails.php:') === 0; }, ARRAY_FILTER_USE_BOTH);
+$check('every Social League menu uses RSL_Access::CAP; League admins alone uses manage_options (' . count($menus) . ' menus, Emails included)', count($menus) >= 10 && !in_array(false, $menus, true)
+    && count($emails_menu) === 1,
     implode(', ', array_keys(array_filter($menus, function ($ok) { return !$ok; }))));
 
 } catch (Throwable $thrown) {

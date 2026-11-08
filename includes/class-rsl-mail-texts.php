@@ -18,8 +18,10 @@
  * body), 'lines' => key => text), '' = built-in; SWITCH_OPTION switch => 0|1,
  * missing = on. Neither holds an account id (nothing for RSL_Merge).
  *
- * fill(), line_fill(), problems() and the registry itself are pure (no
- * WordPress), so dev/tests/test-fixture-mail.php runs them standalone.
+ * fill(), fill_line(), problems(), email_problems(), line_problems() and the registry itself
+ * are pure (no WordPress), so dev/tests/test-fixture-mail.php runs them standalone. For the
+ * screen's previews: sample() (typed wording through $draft, for that one call only, never
+ * saved) and line_sample().
  */
 
 if (!defined('ABSPATH')) {
@@ -35,6 +37,15 @@ class RSL_Mail_Texts {
     const LINE_MAX = 600;
     /** As RSL_Mail::BUTTON_LABEL_MAX: a "Label:" line no longer than this names the button under it. */
     const LABEL_MAX = 40;
+
+    /**
+     * Typed wording being previewed (the Emails screen's Preview what I typed): array('emails' =>
+     * key => array(subject, body), 'lines' => key => text), read by wording() and line_text()
+     * before the saved wording, only while sample() builds a preview. Never saved.
+     */
+    private static $draft = null;
+    /** While the screen's line previews are gathered: line key => the values it was first filled with; '@' . email key => the email's values. */
+    private static $seen = null;
 
     /** The common value placeholders of every fixtures and can't-make-it email. */
     const COMMON = array('first_name', 'team', 'team_page', 'league_page', 'email_settings', 'round', 'date', 'short_date', 'season', 'division');
@@ -509,8 +520,12 @@ class RSL_Mail_Texts {
         if (!isset($emails[$key])) {
             return array('subject' => '', 'body' => '');
         }
-        $saved = self::saved();
-        $s = isset($saved['emails'][$key]) && is_array($saved['emails'][$key]) ? $saved['emails'][$key] : array();
+        if (is_array(self::$draft) && isset(self::$draft['emails'][$key]) && is_array(self::$draft['emails'][$key])) {
+            $s = self::$draft['emails'][$key]; // a preview of typed wording (blank = built-in, as when saved)
+        } else {
+            $saved = self::saved();
+            $s = isset($saved['emails'][$key]) && is_array($saved['emails'][$key]) ? $saved['emails'][$key] : array();
+        }
         return array(
             'subject' => isset($s['subject']) && trim((string) $s['subject']) !== '' ? (string) $s['subject'] : $emails[$key]['subject'],
             'body' => isset($s['body']) && trim((string) $s['body']) !== '' ? (string) $s['body'] : $emails[$key]['body'],
@@ -522,6 +537,9 @@ class RSL_Mail_Texts {
         $lines = self::lines();
         if (!isset($lines[$key])) {
             return '';
+        }
+        if (is_array(self::$draft) && isset(self::$draft['lines'][$key])) {
+            return trim((string) self::$draft['lines'][$key]) !== '' ? (string) self::$draft['lines'][$key] : $lines[$key]['text'];
         }
         $saved = self::saved();
         return isset($saved['lines'][$key]) && trim((string) $saved['lines'][$key]) !== '' ? (string) $saved['lines'][$key] : $lines[$key]['text'];
@@ -546,19 +564,13 @@ class RSL_Mail_Texts {
      */
     public static function save_email($key, $subject, $body) {
         $emails = self::emails();
-        if (!isset($emails[$key])) {
-            return new WP_Error('rsl_wording', 'That wasn\'t saved.', array('problems' => array('That email no longer exists. Reload the page.')));
+        $problems = self::email_problems($key, $subject, $body);
+        if ($problems) {
+            return new WP_Error('rsl_wording', 'That wasn\'t saved.', array('problems' => $problems));
         }
         $e = $emails[$key];
         $subject = self::normalise($subject);
         $body = self::normalise($body);
-        $problems = array_merge(
-            self::problems($subject, $e['values'], $e['lines'], $e['label'], 'subject'),
-            self::problems($body, $e['values'], $e['lines'], $e['label'], 'body')
-        );
-        if ($problems) {
-            return new WP_Error('rsl_wording', 'That wasn\'t saved.', array('problems' => array_values(array_unique($problems))));
-        }
         $t = get_option(self::TEXT_OPTION, array());
         $t = is_array($t) ? $t : array();
         $t['emails'][$key] = array(
@@ -575,14 +587,11 @@ class RSL_Mail_Texts {
     /** Save a line. As save_email(). */
     public static function save_line($key, $text) {
         $lines = self::lines();
-        if (!isset($lines[$key])) {
-            return new WP_Error('rsl_wording', 'That wasn\'t saved.', array('problems' => array('That line no longer exists. Reload the page.')));
+        $problems = self::line_problems($key, $text);
+        if ($problems) {
+            return new WP_Error('rsl_wording', 'That wasn\'t saved.', array('problems' => $problems));
         }
         $text = self::normalise($text);
-        $problems = self::problems($text, $lines[$key]['values'], array(), $lines[$key]['label'], 'line');
-        if ($problems) {
-            return new WP_Error('rsl_wording', 'That wasn\'t saved.', array('problems' => array_values(array_unique($problems))));
-        }
         $t = get_option(self::TEXT_OPTION, array());
         $t = is_array($t) ? $t : array();
         if ($text === '' || $text === self::normalise($lines[$key]['text'])) {
@@ -608,6 +617,28 @@ class RSL_Mail_Texts {
         unset($t['lines'][$key]);
         update_option(self::TEXT_OPTION, $t, false);
         return true;
+    }
+
+    /** Why an email's typed subject and message can't be used (save_email() and the screen's preview): plain sentences, none when fine. */
+    public static function email_problems($key, $subject, $body) {
+        $emails = self::emails();
+        if (!isset($emails[$key])) {
+            return array('That email no longer exists. Reload the page.');
+        }
+        $e = $emails[$key];
+        return array_values(array_unique(array_merge(
+            self::problems(self::normalise($subject), $e['values'], $e['lines'], $e['label'], 'subject'),
+            self::problems(self::normalise($body), $e['values'], $e['lines'], $e['label'], 'body')
+        )));
+    }
+
+    /** Why a line's typed text can't be used: plain sentences, none when fine. */
+    public static function line_problems($key, $text) {
+        $lines = self::lines();
+        if (!isset($lines[$key])) {
+            return array('That line no longer exists. Reload the page.');
+        }
+        return array_values(array_unique(self::problems(self::normalise($text), $lines[$key]['values'], array(), $lines[$key]['label'], 'line')));
     }
 
     /** Line endings to \n, trailing spaces off each line, the whole trimmed (how saved text is compared and stored). */
@@ -777,12 +808,18 @@ class RSL_Mail_Texts {
 
     /** An email as used now: array(subject, body), from the saved wording or the built-in. */
     public static function render($key, $values, $lines = array()) {
+        if (is_array(self::$seen) && !isset(self::$seen['@' . $key])) {
+            self::$seen['@' . $key] = (array) $values;
+        }
         $w = self::wording($key);
         return array('subject' => self::fill_subject($w['subject'], $values), 'body' => self::fill($w['body'], $values, $lines));
     }
 
     /** A line as used now, filled. */
     public static function line($key, $values) {
+        if (is_array(self::$seen) && !isset(self::$seen[$key])) {
+            self::$seen[$key] = (array) $values;
+        }
         return self::fill_line(self::line_text($key), $values);
     }
 
@@ -796,12 +833,79 @@ class RSL_Mail_Texts {
         return isset($emails[$key]) ? $emails[$key]['shapes'] : array();
     }
 
-    /** One preview of an email in one shape: array(subject, body) with the greeting and sign-off, from the wording used now. */
-    public static function sample($key, $shape, $first_name = 'Alex') {
-        $made = RSL_Fixture_Mail::sample_email($key, $shape);
+    /**
+     * One preview of an email in one shape: array(subject, body) with the greeting and sign-off, from
+     * the wording used now, or, with $draft (array('emails' => key => array(subject, body), 'lines' =>
+     * key => text)), from that typed wording as if it were saved (nothing is saved).
+     */
+    public static function sample($key, $shape, $first_name = 'Alex', $draft = null) {
+        $before = self::$draft;
+        self::$draft = is_array($draft) ? $draft : null;
+        try {
+            $made = RSL_Fixture_Mail::sample_email($key, $shape);
+        } finally {
+            self::$draft = $before;
+        }
         if (!$made) {
             return array('subject' => '', 'body' => '');
         }
         return array('subject' => $made['subject'], 'body' => RSL_Mail::letter_text($first_name, $made['body']));
+    }
+
+    /**
+     * A line filled with the made-up sample data (the Emails screen's one-line preview): its own
+     * text (saved, else built-in) or $text as typed. The values are the ones the samples fill it
+     * with (every email in every shape is put together once a request to find them), over the
+     * values of the emails it is used in, so a line the samples never choose (say the cut-off
+     * passed) still reads as it would.
+     */
+    public static function line_sample($key, $text = null) {
+        $lines = self::lines();
+        if (!isset($lines[$key])) {
+            return '';
+        }
+        $all = self::sample_values();
+        $values = array();
+        foreach (self::used_in($key) as $email) {
+            if (isset($all['@' . $email])) {
+                $values = array_merge($all['@' . $email], $values);
+            }
+        }
+        if (isset($all[$key])) {
+            $values = array_merge($values, $all[$key]);
+        }
+        $text = $text === null ? self::line_text($key) : (string) $text;
+        // A value the samples leave empty (no second game off, no How the league works page set)
+        // shows what it stands for in brackets, so the line still reads as a sentence.
+        $meanings = self::placeholders();
+        if (preg_match_all('/\{([a-z_]+)\}/', $text, $m)) {
+            foreach ($m[1] as $name) {
+                if ((!isset($values[$name]) || trim((string) $values[$name]) === '') && isset($meanings[$name])) {
+                    $values[$name] = '[' . $meanings[$name] . ']';
+                }
+            }
+        }
+        return self::fill_line($text, $values);
+    }
+
+    /** Line key => the values the samples first filled it with; '@' . email key => the email's values. Once a request. */
+    private static function sample_values() {
+        static $values = null;
+        if ($values !== null) {
+            return $values;
+        }
+        $before = self::$seen;
+        self::$seen = array();
+        try {
+            foreach (self::emails() as $key => $e) {
+                foreach (array_keys($e['shapes']) as $shape) {
+                    RSL_Fixture_Mail::sample_email($key, $shape);
+                }
+            }
+            $values = self::$seen;
+        } finally {
+            self::$seen = $before;
+        }
+        return $values;
     }
 }
