@@ -94,11 +94,13 @@ class RSL_Admin_Courts {
                     . ($dropped ? ' Captains\' requests on removed nights went with them: ' . implode('; ', $dropped) . '. Let those teams know they can ask again for the new nights.' : '')
                     . ($kept ? ' Kept ' . count($kept) . ' night' . (count($kept) === 1 ? '' : 's') . ' outside the new dates that still '
                         . (count($kept) === 1 ? 'has' : 'have') . ' fixtures or records: ' . implode('; ', $kept)
-                        . '. To remove one, unpublish and clear it on the Fixtures page (withdraw any "can\'t make it" there too), then save the dates again.' : ''));
+                        . '. To remove one, unpublish and clear it on the Fixtures page (withdraw any "can\'t make it" there too), then save the dates again.' : '')
+                    . (RSL_Fixture_Mail::deleted_words() !== '' ? ' ' . RSL_Fixture_Mail::deleted_words() : ''));
                 return $season_url;
             case 'set_type':
                 $r = RSL_Courts::set_night_type($night_id, sanitize_key($text('type')), $text('note'));
-                self::result($r, 'Night updated.');
+                $mail = is_wp_error($r) ? '' : RSL_Fixture_Mail::type_notice($night_id); // 0.24.0: a bye after the emails went
+                self::result($r, 'Night updated.' . ($mail !== '' ? ' ' . $mail : ''));
                 return isset($post['back']) && $post['back'] === 'night' ? $night_url : $season_url;
             case 'save_night':
                 $errors = array();

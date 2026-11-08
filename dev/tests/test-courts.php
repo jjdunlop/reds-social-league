@@ -91,10 +91,19 @@ $check('a venue can host the other division for a night (and its game length)', 
 RSL_Courts::set_venue_night_division($nights[3]->id, $v2->id, 'unranked');
 $check('back to its usual division removes the exception', !$plan_of($nights[3]->id, $v2->id)['division_changed']);
 
+$fx_fired = array();
+$fx_listen = function ($night_id, $what) use (&$fx_fired) { $fx_fired[] = array(intval($night_id), $what); };
+add_action('rsl_night_changed', $fx_listen, 5, 2);
+$fx_deleted = array();
+$fx_on_deleted = function ($row) use (&$fx_deleted) { $fx_deleted[] = $row; };
+add_action('rsl_night_deleted', $fx_on_deleted, 5, 1);
 RSL_Courts::set_night_type($nights[4]->id, 'bye', "King's Birthday");
 $check('a bye has no slots', RSL_Courts::slots_for_night($nights[4]->id) === array() && RSL_Courts::get_night($nights[4]->id)->note === "King's Birthday");
 RSL_Courts::set_night_type($nights[12]->id, 'finals');
 $check('finals nights keep their slots', count(RSL_Courts::slots_for_night($nights[12]->id)) > 0);
+RSL_Courts::set_night_type($nights[4]->id, 'bye', "King's Birthday weekend");
+$check('a change of type fires the fixtures emails\' type action; the same type (a new note) doesn\'t',
+    $fx_fired === array(array(intval($nights[4]->id), 'type'), array(intval($nights[12]->id), 'type')), wp_json_encode($fx_fired));
 
 // Copy forward.
 RSL_Courts::set_court_night($nights[6]->id, $c3->id, true, '18:00', '20:00');
@@ -111,6 +120,12 @@ RSL_Courts::save_settings($season, array('start' => '2092-04-01', 'end' => '2092
 $g = RSL_Courts::generate_nights($season);
 $check('shorter season: later nights removed with their exceptions', $g['removed'] === 4 && count(RSL_Courts::nights($season)) === 9
     && !$wpdb->get_var($wpdb->prepare("SELECT id FROM " . RSL_Database::table('night_courts') . " WHERE night_id = %d", $nights[12]->id)));
+$fx_rows = array();
+foreach ($fx_deleted as $row) { $fx_rows[intval($row->id)] = $row; }
+$check('...each removed night fires rsl_night_deleted with its row as it was', count($fx_deleted) === 4 && isset($fx_rows[intval($nights[12]->id)])
+    && $fx_rows[intval($nights[12]->id)]->type === 'finals' && $fx_rows[intval($nights[12]->id)]->season === $season);
+remove_action('rsl_night_changed', $fx_listen, 5);
+remove_action('rsl_night_deleted', $fx_on_deleted, 5);
 RSL_Courts::update_court($c2->id, array('active' => false));
 $check('a court not in use drops out of every night', count($plan_of($nights[0]->id, $v1->id)['courts']) === 1);
 RSL_Courts::update_court($c2->id, array('active' => true));

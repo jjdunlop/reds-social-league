@@ -284,6 +284,7 @@ class RSL_Courts {
      */
     private static function delete_night($night_id) {
         global $wpdb;
+        $night = self::get_night($night_id); // the row as it was, for rsl_night_deleted
         if (self::night_in_use($night_id)) {
             return false;
         }
@@ -291,6 +292,9 @@ class RSL_Courts {
         $wpdb->delete(RSL_Database::table('night_courts'), array('night_id' => $night_id));
         $wpdb->delete(RSL_Database::table('night_venues'), array('night_id' => $night_id));
         $wpdb->delete(RSL_Database::table('nights'), array('id' => $night_id));
+        if ($night) {
+            do_action('rsl_night_deleted', $night); // the fixtures emails (0.24.0): teams emailed about it are told it's off
+        }
         return true;
     }
 
@@ -336,6 +340,7 @@ class RSL_Courts {
         }
         if ($changed) {
             RSL_Payments::sync_night($night->id); // a bye has no game charges
+            do_action('rsl_night_changed', intval($night->id), 'type'); // the fixtures emails (0.24.0)
         }
         return self::get_night($night->id);
     }

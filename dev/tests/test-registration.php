@@ -85,6 +85,10 @@ wp_clear_scheduled_hook(RSL_Mail::SEND_HOOK);
 wp_schedule_single_event(time() + DAY_IN_SECONDS, RSL_Mail::SEND_HOOK);
 wp_clear_scheduled_hook('rsl_hourly');
 wp_schedule_event(time() + DAY_IN_SECONDS, 'hourly', 'rsl_hourly');
+// The fixtures emails (0.24.0) are held too: the active teams and members made here ask for runs on any
+// published night of their season; the release settles or forgets the nights touched meanwhile.
+$fx_hold_started = time();
+RSL_Fixture_Mail::hold(time() + DAY_IN_SECONDS);
 $park = function () use ($wpdb, $suffix) {
     return (int) $wpdb->query($wpdb->prepare("UPDATE " . RSL_Database::table('outbox') . " SET attempts = %d WHERE sent_at IS NULL AND to_email LIKE %s",
         RSL_Mail::MAX_ATTEMPTS, '%-' . $suffix . '@example.test'));
@@ -1070,6 +1074,7 @@ if ($send_was || RSL_Mail::counts()['queued'] > 0) {
 }
 wp_clear_scheduled_hook('rsl_hourly');
 wp_schedule_event(time() + 300, 'hourly', 'rsl_hourly'); // as rsl_schedule_cron() does
+RSL_Fixture_Mail::release_hold($fx_hold_started);
 $wpdb->query($wpdb->prepare("DELETE FROM " . RSL_Database::table('regos') . " WHERE id > %d", $rego_id_before));
 // Ultimate Member emails an account deleted notice from delete_user: not for throwaway accounts.
 if (function_exists('UM')) {

@@ -33,6 +33,15 @@
  * marker RSL_Avatars::HOLD_OPTION stops RSL_Avatars::schedule() bringing it sooner; release takes
  * the teams that are gone off its queue and puts the job back while any remain or a season is
  * flagged for a stage check (a test that records a result or publishes a night flags its season).
+ *
+ * The fixtures emails (0.24.0, RSL_Fixture_Mail) are held too: RSL_Fixture_Mail::hold() sets its
+ * marker, so no fixtures run (unless a test forces one with run($id, true)) and no catch-up happens
+ * in any request, and no run is scheduled; the asks and the nights' states are still written, so a
+ * test can check them. Release calls RSL_Fixture_Mail::release_hold() with the hold's start: every
+ * asks entry whose night is gone goes, every night a handler touched since the hold (the test's own
+ * Publish, join, can't-make-it) is settled quietly when it is published (so fake-season.php's
+ * published Round 5 is never emailed later) and forgotten when it isn't. A copy whose own nights are
+ * touched while a test runs has them settled too: run tests where nobody else uses the league.
  */
 
 if (!defined('ABSPATH')) {
@@ -52,6 +61,7 @@ function rsl_dev_hold_mail($suffix) {
         'suffix' => (string) $suffix,
         'since' => (int) $wpdb->get_var("SELECT COALESCE(MAX(id), 0) FROM " . RSL_Database::table('outbox')),
         'send_was' => (bool) wp_next_scheduled(RSL_Mail::SEND_HOOK),
+        'started' => time(), // the fixtures emails' release settles the nights touched from here on
     );
     wp_clear_scheduled_hook(RSL_Mail::SEND_HOOK);
     wp_schedule_single_event(time() + DAY_IN_SECONDS, RSL_Mail::SEND_HOOK);
@@ -62,6 +72,9 @@ function rsl_dev_hold_mail($suffix) {
         update_option(RSL_Avatars::HOLD_OPTION, time() + DAY_IN_SECONDS, false);
         wp_clear_scheduled_hook(RSL_Avatars::CRON_HOOK);
         wp_schedule_single_event(time() + DAY_IN_SECONDS, RSL_Avatars::CRON_HOOK);
+    }
+    if (class_exists('RSL_Fixture_Mail')) {
+        RSL_Fixture_Mail::hold(time() + DAY_IN_SECONDS); // no fixtures run (unless forced), no catch-up, nothing scheduled
     }
     $GLOBALS['rsl_dev_mail_holds'][$hold['token']] = $hold;
     register_shutdown_function('rsl_dev_mail_shutdown', $hold['token']);
@@ -116,6 +129,10 @@ function rsl_dev_release_mail($hold) {
     }
     wp_clear_scheduled_hook('rsl_hourly');
     wp_schedule_event(time() + 300, 'hourly', 'rsl_hourly'); // as rsl_schedule_cron() does
+    if (class_exists('RSL_Fixture_Mail')) {
+        // The test's nights: gone ones forgotten, published ones it touched settled quietly, then the marker off.
+        RSL_Fixture_Mail::release_hold(isset($hold['started']) ? (int) $hold['started'] : time());
+    }
     if (class_exists('RSL_Avatars')) {
         delete_option(RSL_Avatars::HOLD_OPTION);
         wp_clear_scheduled_hook(RSL_Avatars::CRON_HOOK);

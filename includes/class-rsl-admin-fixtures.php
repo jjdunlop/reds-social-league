@@ -99,9 +99,12 @@ class RSL_Admin_Fixtures {
                     self::notice('error', $ok->get_error_message());
                     return $back;
                 }
-                RSL_Fixtures::publish_night($night->id, $publish);
-                self::notice('success', $publish ? 'Published — the fixtures are on the public Fixtures & Results page.'
-                    : ($called_off ? 'Unpublished as called off — its fees are off every team\'s balance.' : 'Unpublished — the fixtures are hidden again.'));
+                RSL_Fixtures::publish_night($night->id, $publish, $called_off);
+                // What the fixtures emails do now (0.24.0).
+                $mail = RSL_Fixture_Mail::publish_notice($night, $publish, $called_off);
+                self::notice('success', ($publish ? 'Published — the fixtures are on the public Fixtures & Results page.'
+                    : ($called_off ? 'Unpublished as called off — its fees are off every team\'s balance.' : 'Unpublished — the fixtures are hidden again.'))
+                    . ($mail !== '' ? ' ' . $mail : ''));
                 return $back;
             case 'add_game':
                 if ($locked) {
@@ -277,6 +280,8 @@ class RSL_Admin_Fixtures {
             <?php if ($published): ?><span class="rsl-fx-pill is-published">Published <?php echo esc_html(date_i18n('j M', strtotime($night->published_at))); ?></span>
             <?php elseif ($games): ?><span class="rsl-fx-pill is-draft">Draft — not public yet</span><?php endif; ?>
         </h2>
+        <?php $mail_line = RSL_Fixture_Mail::status_line($night); ?>
+        <?php if ($mail_line !== ''): ?><p class="description rsl-fx-mail"><?php echo esc_html($mail_line); ?></p><?php endif; ?>
 
         <?php if ($night->type === 'bye'): ?>
             <p>No games — this night is a bye<?php echo $night->note !== '' ? ' (' . esc_html($night->note) . ')' : ''; ?>. Change that in Courts &amp; Nights.</p>

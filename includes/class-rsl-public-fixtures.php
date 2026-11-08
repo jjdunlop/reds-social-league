@@ -778,14 +778,19 @@ class RSL_Public_Fixtures {
                                                 }
                                             }
                                         }
+                                        // 0.24.0: with the can't-make-it emails on, who is emailed unless the captain takes it back (never "this week").
+                                        $mail_on = RSL_Mail_Texts::enabled('cant_make');
+                                        $told = $mail_on ? RSL_Fixture_Mail::cant_make_confirm_words($n, $team->id) : '';
                                         if ($left > 0) {
                                             $fee = RSL_Payments::settings()['game_fee'];
                                             echo $button('cant_make', 'Can\'t make it', $n, array(), 'It\'s past the free cut-off (' . $when . '), so your team will be charged both teams\' game fees for '
                                                 . ($left === 1 ? 'the game' : 'the ' . $left . ' games') . ' still to play: '
-                                                . RSL_Payments::money(2 * $fee * $left) . ' instead of ' . RSL_Payments::money($fee * $left) . '. Tell the league your team can\'t make it?');
+                                                . RSL_Payments::money(2 * $fee * $left) . ' instead of ' . RSL_Payments::money($fee * $left) . '. ' . ($told !== '' ? $told . ' ' : '') . 'Tell the league your team can\'t make it?');
                                             echo '<br><small>Past the free cut-off — costs both teams\' fees</small>';
                                         } else {
-                                            echo $button('cant_make', 'Can\'t make it', $n, array(), 'Tell the league your team can\'t make it this week? They\'ll sort it out with the other team.');
+                                            echo $button('cant_make', 'Can\'t make it', $n, array(), $mail_on
+                                                ? 'Tell the league your team can\'t make it on ' . date_i18n('D j M', strtotime($n->night_date)) . '?' . ($told !== '' ? ' ' . $told : '')
+                                                : 'Tell the league your team can\'t make it this week? They\'ll sort it out with the other team.');
                                             if ($until !== null && current_time('timestamp') <= $until) {
                                                 echo '<br><small>Free until ' . esc_html($when) . '</small>';
                                             }

@@ -152,6 +152,9 @@ class RSL_Teams {
 
         $id = (int) $wpdb->insert_id;
         RSL_Avatars::queue($id);
+        if ($row['status'] === 'active') {
+            do_action('rsl_team_activated', $id); // Add a team, placement's new teams: the fixtures emails (0.24.0)
+        }
         return self::get($id);
     }
 
@@ -240,6 +243,7 @@ class RSL_Teams {
         if (!$done) {
             return new WP_Error('rsl_not_pending', 'That application has already been dealt with.');
         }
+        do_action('rsl_team_activated', (int) $team->id); // the fixtures emails (0.24.0): a night already out tells it so
         $invited = self::invite_previous_players(self::get($team->id));
         self::notify_captain($team->id, 'approved', $invited);
         $approved = self::get($team->id);
@@ -1075,6 +1079,27 @@ class RSL_Teams {
             WHERE m.team_id = %d AND m.left_at IS NULL
             ORDER BY FIELD(m.role, 'captain', 'player'), u.display_name
         ", $team_id));
+    }
+
+    /**
+     * Every current member of the season's active teams in one query (the fixtures emails):
+     * team_id => list of rows (team_id, user_id, role, display_name, user_email), captain first,
+     * then by name, as members().
+     */
+    public static function members_for_season($season) {
+        global $wpdb;
+        $out = array();
+        foreach ((array) $wpdb->get_results($wpdb->prepare("
+            SELECT m.team_id, m.user_id, m.role, u.display_name, u.user_email
+            FROM " . RSL_Database::table('team_members') . " m
+            JOIN " . RSL_Database::table('teams') . " t ON t.id = m.team_id
+            JOIN {$wpdb->users} u ON u.ID = m.user_id
+            WHERE t.season = %s AND t.status = 'active' AND m.left_at IS NULL
+            ORDER BY m.team_id, FIELD(m.role, 'captain', 'player'), u.display_name
+        ", $season)) as $m) {
+            $out[intval($m->team_id)][] = $m;
+        }
+        return $out;
     }
 
     public static function captain($team_id) {

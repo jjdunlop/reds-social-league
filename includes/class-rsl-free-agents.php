@@ -574,7 +574,7 @@ class RSL_Free_Agents {
      * unless that's really their login (WordPress's default) or email.
      * Never a surname, username or email.
      */
-    public static function first_name($user_id) {
+    public static function first_name($user_id, $fallback = 'Player') {
         $first = trim((string) strtok(trim((string) get_user_meta($user_id, 'first_name', true)), " \t"));
         if ($first === '') {
             $user = get_userdata($user_id);
@@ -586,7 +586,7 @@ class RSL_Free_Agents {
             }
         }
         if ($first === '' || strpos($first, '@') !== false) {
-            return 'Player';
+            return $fallback;
         }
         return mb_substr($first, 0, 30);
     }
@@ -1438,10 +1438,15 @@ class RSL_Free_Agents {
         return $to ? $to : array_values(array_filter(array(sanitize_email((string) get_option('admin_email')))));
     }
 
-    /** Queue one email with a greeting and sign-off: queued as plain text; sent in the club look. */
+    /**
+     * Queue one email with a greeting and sign-off: queued as plain text; sent in the club look. To an
+     * account, RSL_Mail::letter() (the one home of the greeting and sign-off); to an address, no greeting.
+     */
     public static function mail($to, $subject, $text, $dedupe) {
-        $hello = is_numeric($to) ? 'Hi ' . self::first_name($to) . ",\n\n" : '';
-        return RSL_Mail::queue($to, $subject, $hello . $text . "\n\n— Reds Social League\n", $dedupe);
+        if (is_numeric($to)) {
+            return RSL_Mail::letter($to, $subject, $text, $dedupe);
+        }
+        return RSL_Mail::queue($to, $subject, $text . "\n\n— Reds Social League\n", $dedupe);
     }
 
     private static function date_words($ymd) {

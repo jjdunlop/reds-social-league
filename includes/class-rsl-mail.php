@@ -1,15 +1,23 @@
 <?php
 /**
  * Queued email. Anything that can go to many people at once (placement
- * confirmations, request and invite updates) is queued here and sent in
- * small batches by cron, so one click never tries to send a hundred emails
- * inside a page load. Each message has a dedupe key (UNIQUE): queueing the
- * same message twice does nothing, so actions are safe to repeat.
+ * confirmations, request and invite updates, the fixtures emails) is queued
+ * here and sent in small batches by cron, so one click never tries to send a
+ * hundred emails inside a page load. Each message has a dedupe key (UNIQUE):
+ * queueing the same message twice does nothing, so actions are safe to repeat.
  *
  * Stored as plain text. Sent in the club's email look (the Club Manager's
  * TeamOversight_Email) when it's there, else as plain text; send_now() is
  * the one send path, also used by the few emails sent straight away.
  * Sent rows are pruned after 30 days.
+ *
+ * Sending order (0.24.0, schema 15): a row's priority (PRIORITY_URGENT for an
+ * email that changes what a team was told, PRIORITY_BULK for players' weekly
+ * fixtures emails and the ref jobs email, PRIORITY_NORMAL for the rest) goes
+ * first, then the order queued. One drain at a time per site (lock_name(),
+ * which withdraw_unsent() shares, so a row being sent is never withdrawn), and
+ * every drain keeps to a time budget, capped under WP-cron by the request's
+ * age (time_left()): one WP-cron request runs every due event back to back.
  */
 
 if (!defined('ABSPATH')) {
@@ -22,6 +30,19 @@ class RSL_Mail {
     const MAX_ATTEMPTS = 3;
     const KEEP_DAYS = 30;
     const SEND_HOOK = 'rsl_send_outbox';
+
+    /** Sending order (schema 15's outbox.priority): higher first, then the order queued. */
+    const PRIORITY_BULK = -1;
+    const PRIORITY_NORMAL = 0;
+    const PRIORITY_URGENT = 1;
+    /** A drain's own budget in seconds (filter rsl_mail_drain_seconds, for the tests). */
+    const DRAIN_SECONDS = 20;
+    /** Under WP-cron, no job here works past this many seconds of the request's age. */
+    const REQUEST_SECONDS = 20;
+    /** The most a send run (run_outbox()) sends. */
+    const RUN_MAX = 100;
+    /** The outbox lock's name starts with this; the site hash follows (lock_name()). */
+    const LOCK_PREFIX = 'rsl_outbox_';
 
     /** Shown above the heading in the club look. */
     const PROGRAM = 'Reds Social League';
@@ -37,8 +58,9 @@ class RSL_Mail {
     /**
      * Queue one email. $to is a user id or an email address. Returns the row
      * id, 0 when it was already queued (same dedupe key), or WP_Error.
+     * $priority (PRIORITY_*) is written only once the schema has the column.
      */
-    public static function queue($to, $subject, $body, $dedupe) {
+    public static function queue($to, $subject, $body, $dedupe, $priority = self::PRIORITY_NORMAL) {
         global $wpdb;
         $user_id = null;
         if (is_numeric($to)) {
@@ -61,10 +83,17 @@ class RSL_Mail {
         if (strlen($dedupe) > 120) {
             $dedupe = substr($dedupe, 0, 80) . ':' . md5($dedupe);
         }
-        $done = $wpdb->query($wpdb->prepare(
-            "INSERT IGNORE INTO " . RSL_Database::table('outbox') . " (user_id, to_email, subject, body, dedupe, created_at) VALUES (%d, %s, %s, %s, %s, %s)",
-            (int) $user_id, $email, wp_strip_all_tags(substr($subject, 0, 255)), $body, $dedupe, current_time('mysql')
-        ));
+        if (RSL_Database::schema_current()) {
+            $done = $wpdb->query($wpdb->prepare(
+                "INSERT IGNORE INTO " . RSL_Database::table('outbox') . " (user_id, to_email, subject, body, dedupe, priority, created_at) VALUES (%d, %s, %s, %s, %s, %d, %s)",
+                (int) $user_id, $email, wp_strip_all_tags(substr($subject, 0, 255)), $body, $dedupe, max(-1, min(1, intval($priority))), current_time('mysql')
+            ));
+        } else {
+            $done = $wpdb->query($wpdb->prepare(
+                "INSERT IGNORE INTO " . RSL_Database::table('outbox') . " (user_id, to_email, subject, body, dedupe, created_at) VALUES (%d, %s, %s, %s, %s, %s)",
+                (int) $user_id, $email, wp_strip_all_tags(substr($subject, 0, 255)), $body, $dedupe, current_time('mysql')
+            ));
+        }
         if (!$done) {
             return 0;
         }
@@ -80,39 +109,173 @@ class RSL_Mail {
     }
 
     /**
-     * Send up to $limit waiting emails. Each row is claimed (attempts + 1)
-     * before sending, so two overlapping runs never send the same one.
-     * Returns array(sent, failed). Schedules another run while mail waits.
+     * Send up to $limit waiting emails, highest priority first, then oldest. One drain at a time
+     * per site: one that finds the outbox lock taken (another drain sending, or a fixtures run
+     * withdrawing rows) sends nothing and schedules the send run 30 s on (WP-cron removed this
+     * event before running it, and nothing else would put it back before the hourly job). Each row
+     * is claimed (attempts + 1) before sending. It stops claiming once its time budget
+     * (DRAIN_SECONDS, capped under WP-cron by the request's age: time_left()) is under a second,
+     * checked after each send, so a drain that starts sends at least one row; one started in a
+     * WP-cron request whose budget is already spent claims nothing. Returns array(sent, failed).
+     * Schedules another run 30 s on while mail waits.
      */
     public static function drain($limit = self::BATCH) {
         global $wpdb;
+        $start = microtime(true);
+        $budget = (float) apply_filters('rsl_mail_drain_seconds', self::DRAIN_SECONDS);
+        if (function_exists('wp_doing_cron') && wp_doing_cron() && self::time_left($start, $budget) < 1) {
+            self::schedule_send(30);
+            return array(0, 0);
+        }
+        $lock = self::lock_name();
+        $got = (string) $wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s, 0)', $lock));
+        if ($got === '0') {
+            self::schedule_send(30);
+            return array(0, 0);
+        }
+        // (A database without locks returns NULL: carry on, the claims still stop doubles.)
         $table = RSL_Database::table('outbox');
-        $rows = $wpdb->get_results($wpdb->prepare(
-            "SELECT * FROM $table WHERE sent_at IS NULL AND attempts < %d ORDER BY id LIMIT %d",
-            self::MAX_ATTEMPTS, max(1, intval($limit))
-        ));
         $sent = 0;
         $failed = 0;
-        foreach ($rows as $row) {
-            $claimed = $wpdb->query($wpdb->prepare(
-                "UPDATE $table SET attempts = attempts + 1 WHERE id = %d AND sent_at IS NULL AND attempts = %d",
-                $row->id, $row->attempts
+        try {
+            $rows = $wpdb->get_results($wpdb->prepare(
+                "SELECT * FROM $table WHERE sent_at IS NULL AND attempts < %d ORDER BY " . (RSL_Database::schema_current() ? 'priority DESC, id' : 'id') . " LIMIT %d",
+                self::MAX_ATTEMPTS, max(1, intval($limit))
             ));
-            if (!$claimed) {
-                continue;
+            foreach ($rows as $row) {
+                $claimed = $wpdb->query($wpdb->prepare(
+                    "UPDATE $table SET attempts = attempts + 1 WHERE id = %d AND sent_at IS NULL AND attempts = %d",
+                    $row->id, $row->attempts
+                ));
+                if (!$claimed) {
+                    continue;
+                }
+                if (self::send_now($row->to_email, $row->subject, $row->body)) {
+                    $wpdb->update($table, array('sent_at' => current_time('mysql'), 'last_error' => ''), array('id' => $row->id));
+                    $sent++;
+                } else {
+                    $wpdb->update($table, array('last_error' => substr(self::$last_error !== '' ? self::$last_error : 'wp_mail returned false', 0, 255)), array('id' => $row->id));
+                    $failed++;
+                }
+                if (self::time_left($start, $budget) < 1) {
+                    break;
+                }
             }
-            if (self::send_now($row->to_email, $row->subject, $row->body)) {
-                $wpdb->update($table, array('sent_at' => current_time('mysql'), 'last_error' => ''), array('id' => $row->id));
-                $sent++;
-            } else {
-                $wpdb->update($table, array('last_error' => substr(self::$last_error !== '' ? self::$last_error : 'wp_mail returned false', 0, 255)), array('id' => $row->id));
-                $failed++;
+        } finally {
+            if ($got === '1') {
+                $wpdb->query($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $lock));
             }
         }
         if (self::counts()['queued'] > 0) {
-            self::schedule_send(60);
+            self::schedule_send(30);
         }
         return array($sent, $failed);
+    }
+
+    /**
+     * The send run (SEND_HOOK) and the hourly job's send: up to RUN_MAX emails, then the fixtures
+     * emails' catch-up (RSL_Fixture_Mail::catch_up(): a night's run whose event was lost).
+     */
+    public static function run_outbox() {
+        $result = self::drain(self::RUN_MAX);
+        if (class_exists('RSL_Fixture_Mail')) {
+            RSL_Fixture_Mail::catch_up();
+        }
+        return $result;
+    }
+
+    /**
+     * Seconds left of a job's own budget ($seconds from $start, microtime(true)); in a WP-cron
+     * request never more than REQUEST_SECONDS less the request's age, as WP-cron runs every due
+     * event in one request with no time check between them (each job's own budget alone would add
+     * up past PHP's time limit and kill a send half way). The request's age counts only under
+     * WP-cron: in WP-CLI REQUEST_TIME_FLOAT is when the whole command began.
+     */
+    public static function time_left($start, $seconds) {
+        $now = microtime(true);
+        $left = (float) $seconds - ($now - (float) $start);
+        if (function_exists('wp_doing_cron') && wp_doing_cron() && isset($_SERVER['REQUEST_TIME_FLOAT'])) {
+            $left = min($left, self::REQUEST_SECONDS - ($now - (float) $_SERVER['REQUEST_TIME_FLOAT']));
+        }
+        return $left;
+    }
+
+    /** The outbox lock's name for this site (GET_LOCK names are server-wide: a staging copy beside live never shares it). */
+    public static function lock_name() {
+        global $wpdb;
+        return self::LOCK_PREFIX . substr(md5((defined('DB_NAME') ? DB_NAME : '') . '|' . $wpdb->prefix), 0, 16);
+    }
+
+    /**
+     * Run $fn under the outbox lock (waiting up to $wait seconds): its result, or false when the
+     * lock couldn't be had (a drain is sending). The fixtures run withdraws rows and reads what is
+     * left this way, so a row being sent is never withdrawn and never missed.
+     */
+    public static function with_lock($fn, $wait = 30) {
+        global $wpdb;
+        $lock = self::lock_name();
+        $got = (string) $wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s, %d)', $lock, max(0, intval($wait))));
+        if ($got === '0') {
+            return false;
+        }
+        try {
+            return $fn();
+        } finally {
+            if ($got === '1') {
+                $wpdb->query($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $lock));
+            }
+        }
+    }
+
+    /**
+     * Delete the unsent rows whose dedupe key starts with $prefix, under the outbox lock: how many,
+     * or false when the lock couldn't be had in $wait seconds (nothing changed).
+     */
+    public static function withdraw_unsent($prefix, $wait = 30) {
+        return self::with_lock(function () use ($prefix) {
+            return self::delete_unsent($prefix);
+        }, $wait);
+    }
+
+    /** The delete itself, for a caller already holding the lock (with_lock()). */
+    public static function delete_unsent($prefix) {
+        global $wpdb;
+        if ((string) $prefix === '') {
+            return 0;
+        }
+        return (int) $wpdb->query($wpdb->prepare(
+            "DELETE FROM " . RSL_Database::table('outbox') . " WHERE sent_at IS NULL AND dedupe LIKE %s",
+            $wpdb->esc_like((string) $prefix) . '%'
+        ));
+    }
+
+    /** Rows whose dedupe key starts with $prefix: dedupe => sent (bool). One query. */
+    public static function keys_like($prefix) {
+        global $wpdb;
+        $out = array();
+        if ((string) $prefix === '') {
+            return $out;
+        }
+        foreach ((array) $wpdb->get_results($wpdb->prepare(
+            "SELECT dedupe, sent_at FROM " . RSL_Database::table('outbox') . " WHERE dedupe LIKE %s",
+            $wpdb->esc_like((string) $prefix) . '%'
+        )) as $r) {
+            $out[(string) $r->dedupe] = $r->sent_at !== null;
+        }
+        return $out;
+    }
+
+    /**
+     * Queue one letter to an account: "Hi {first name}," above the text and "— Reds Social League"
+     * below it (the ONE home of the league's greeting and sign-off). Returns as queue().
+     */
+    public static function letter($user_id, $subject, $text, $dedupe, $priority = self::PRIORITY_NORMAL) {
+        return self::queue($user_id, $subject, self::letter_text(RSL_Free_Agents::first_name($user_id), $text), $dedupe, $priority);
+    }
+
+    /** A letter's whole text for a first name (pure). */
+    public static function letter_text($first_name, $text) {
+        return 'Hi ' . $first_name . ",\n\n" . $text . "\n\n— Reds Social League\n";
     }
 
     public static function note_failure($error) {

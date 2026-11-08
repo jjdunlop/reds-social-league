@@ -12,7 +12,7 @@ if (!defined('ABSPATH')) {
 class RSL_Database {
 
     /** Bump when the schema changes; maybe_upgrade() re-runs install(). */
-    const SCHEMA_VERSION = '14';
+    const SCHEMA_VERSION = '15';
     const SCHEMA_OPTION = 'rsl_schema_version';
     const UPGRADE_LOCK = 'rsl_upgrade_lock';
 
@@ -215,7 +215,10 @@ class RSL_Database {
         ) $charset;");
 
         // Emails waiting to go (sent in small batches by cron). dedupe is
-        // UNIQUE — queueing the same message twice is a no-op.
+        // UNIQUE — queueing the same message twice is a no-op. priority
+        // (schema 15, 0.24.0): the sending order, higher first (RSL_Mail::
+        // PRIORITY_*); written and read only once schema_current() is true.
+        // Not an account id.
         dbDelta("CREATE TABLE " . self::table('outbox') . " (
             id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
             user_id bigint(20) unsigned DEFAULT NULL,
@@ -226,6 +229,7 @@ class RSL_Database {
             created_at datetime DEFAULT CURRENT_TIMESTAMP,
             sent_at datetime DEFAULT NULL,
             attempts tinyint(3) unsigned NOT NULL DEFAULT 0,
+            priority tinyint(4) NOT NULL DEFAULT 0,
             last_error varchar(255) NOT NULL DEFAULT '',
             PRIMARY KEY  (id),
             UNIQUE KEY dedupe (dedupe),
@@ -498,6 +502,11 @@ class RSL_Database {
         // to its stage.
         if (method_exists('RSL_Avatars', 'backfill')) {
             RSL_Avatars::backfill();
+        }
+        // Schema 15 (0.24.0): a night already published when the fixtures emails arrive is recorded
+        // as emailed, quietly, so nothing is sent for it (later changes to it email as changes).
+        if (method_exists('RSL_Fixture_Mail', 'baseline')) {
+            RSL_Fixture_Mail::baseline();
         }
     }
 }

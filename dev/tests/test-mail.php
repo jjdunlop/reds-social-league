@@ -3,7 +3,11 @@
  * The email queue: dedupe, sending in batches, failures and retries,
  * pruning old sent mail; the club look (club_email(), the drained and
  * direct sends with the Club Manager's template, a throw as a failure,
- * the plain path).
+ * the plain path). 0.24.0: the sending order (priority), the outbox lock
+ * (a second connection holding it: drain() sends nothing and schedules the
+ * send run 30 s on, withdraw_unsent() gives up), the lock's site hash, the
+ * drain's time budget, withdraw_unsent() and keys_like(), the letter's
+ * greeting and sign-off, run_outbox() up to RUN_MAX.
  *
  *   wp eval-file dev/tests/test-mail.php
  *
@@ -37,6 +41,8 @@ $no = function ($return, $atts) { return false; };
 $captured = array();
 $capture = function ($return, $atts) use (&$captured) { $captured[] = $atts; return true; };
 $throw = null;
+$other_db = null; // a second connection holding the outbox lock (0.24.0); the cleanup lets it go
+$fx_hold_was = get_option('rsl_fixture_mail_hold_until', '__unset__');
 try {
     // Other unsent mail on this copy is set aside so drain() and retry_failed() only see ours:
     // stamped "sent" far in the future (prune() only deletes old sent mail), then put back as it was.
@@ -216,9 +222,85 @@ try {
     $plain_hdrs = implode("\n", $header_list($got));
     $check('plain path: the stored body byte for byte, no club headers', !$plain_available && $got && $got['message'] === $body
         && stripos($plain_hdrs, 'Content-Type') === false && stripos($plain_hdrs, 'X-MURVC-Email') === false && stripos($plain_hdrs, 'Reply-To') === false, $plain_hdrs);
+
+    // --- 0.24.0: the sending order, the outbox lock, the time budget -------------------------------
+    $wpdb->query($wpdb->prepare("DELETE FROM $table WHERE to_email = %s", $to));
+    for ($i = 0; $i < 30; $i++) {
+        RSL_Mail::queue($to, "Normal $i $suffix", 'Body', "test:$suffix:pn:$i");
+    }
+    RSL_Mail::queue($to, "Bulk $suffix", 'Body', "test:$suffix:pb", RSL_Mail::PRIORITY_BULK);
+    RSL_Mail::queue($to, "Urgent $suffix", 'Body', "test:$suffix:pu", RSL_Mail::PRIORITY_URGENT);
+    $check('the priority is stored', intval($wpdb->get_var($wpdb->prepare("SELECT priority FROM $table WHERE dedupe = %s", "test:$suffix:pu"))) === 1
+        && intval($wpdb->get_var($wpdb->prepare("SELECT priority FROM $table WHERE dedupe = %s", "test:$suffix:pb"))) === -1);
+    $sent_to = array();
+    add_filter('pre_wp_mail', $ok, 10, 2);
+    RSL_Mail::drain();
+    $first_batch = $sent_to;
+    RSL_Mail::drain(100);
+    remove_filter('pre_wp_mail', $ok, 10);
+    $check('an urgent row queued after 30 others goes first, in the first batch; a bulk one last', $first_batch && $first_batch[0] === "Urgent $suffix"
+        && !in_array("Bulk $suffix", $first_batch, true) && end($sent_to) === "Bulk $suffix", wp_json_encode(array_slice($sent_to, -2)));
+    $check('the lock\'s name carries the site hash', RSL_Mail::lock_name() === 'rsl_outbox_' . substr(md5((defined('DB_NAME') ? DB_NAME : '') . '|' . $wpdb->prefix), 0, 16));
+    // Another connection holds the outbox lock (a drain sending, or a fixtures run withdrawing rows).
+    $other_db = new wpdb(DB_USER, DB_PASSWORD, DB_NAME, DB_HOST);
+    $held_lock = (string) $other_db->get_var($other_db->prepare('SELECT GET_LOCK(%s, 0)', RSL_Mail::lock_name())) === '1';
+    $lid = RSL_Mail::queue($to, "Locked $suffix", 'Body', "test:$suffix:locked");
+    wp_clear_scheduled_hook(RSL_Mail::SEND_HOOK);
+    $sent_to = array();
+    add_filter('pre_wp_mail', $ok, 10, 2);
+    $res = RSL_Mail::drain();
+    remove_filter('pre_wp_mail', $ok, 10);
+    $next_send = wp_next_scheduled(RSL_Mail::SEND_HOOK);
+    $check('a drain that finds the outbox lock taken sends nothing and puts the send run 30 s on', $held_lock && $res === array(0, 0) && !$sent_to
+        && $next_send && abs($next_send - (time() + 30)) <= 5, wp_json_encode($res));
+    $check('...and withdraw_unsent() gives up without the lock (nothing deleted)', RSL_Mail::withdraw_unsent("test:$suffix:locked", 0) === false
+        && $wpdb->get_var($wpdb->prepare("SELECT id FROM $table WHERE id = %d", $lid)));
+    $other_db->query($other_db->prepare('SELECT RELEASE_LOCK(%s)', RSL_Mail::lock_name()));
+    $other_db->close();
+    $other_db = null;
+    // The drain's own budget: at 0 seconds it still sends one row, then stops.
+    $wpdb->query($wpdb->prepare("DELETE FROM $table WHERE to_email = %s AND sent_at IS NULL", $to));
+    for ($i = 0; $i < 3; $i++) {
+        RSL_Mail::queue($to, "Budget $i $suffix", 'Body', "test:$suffix:budget:$i");
+    }
+    add_filter('rsl_mail_drain_seconds', '__return_zero');
+    add_filter('pre_wp_mail', $ok, 10, 2);
+    $res = RSL_Mail::drain();
+    remove_filter('pre_wp_mail', $ok, 10);
+    remove_filter('rsl_mail_drain_seconds', '__return_zero');
+    $check('a drain out of time sends one row, then stops', $res === array(1, 0), wp_json_encode($res));
+    // withdraw_unsent() and keys_like().
+    $wpdb->query($wpdb->prepare("DELETE FROM $table WHERE to_email = %s AND sent_at IS NULL", $to));
+    $w1 = RSL_Mail::queue($to, 'W1', 'Body', "test:$suffix:w:1");
+    RSL_Mail::queue($to, 'W2', 'Body', "test:$suffix:w:2");
+    RSL_Mail::queue($to, 'WX', 'Body', "test:$suffix:wx");
+    $wpdb->update($table, array('sent_at' => current_time('mysql')), array('id' => $w1));
+    $withdrew = RSL_Mail::withdraw_unsent("test:$suffix:w:");
+    $keys = RSL_Mail::keys_like("test:$suffix:w");
+    ksort($keys);
+    $check('withdraw_unsent() deletes only the unsent rows with the prefix', $withdrew === 1 && $keys === array("test:$suffix:w:1" => true, "test:$suffix:wx" => false), wp_json_encode($keys));
+    $check('the letter\'s greeting and sign-off', RSL_Mail::letter_text('Alex', "Line one.\n\nLine two.") === "Hi Alex,\n\nLine one.\n\nLine two.\n\n— Reds Social League\n");
+    $aid = RSL_Free_Agents::mail($to, 'To an address', 'Text.', "test:$suffix:addr");
+    $check('RSL_Free_Agents::mail() to an address keeps its own body (no greeting)', $aid && $wpdb->get_var($wpdb->prepare("SELECT body FROM $table WHERE id = %d", $aid)) === "Text.\n\n— Reds Social League\n");
+    // run_outbox(): up to RUN_MAX (the fixtures emails' catch-up held meanwhile: this test touches no night).
+    $wpdb->query($wpdb->prepare("DELETE FROM $table WHERE to_email = %s AND sent_at IS NULL", $to));
+    for ($i = 0; $i < RSL_Mail::RUN_MAX + 5; $i++) {
+        RSL_Mail::queue($to, "Run $i $suffix", 'Body', "test:$suffix:run:$i");
+    }
+    RSL_Fixture_Mail::hold(time() + 300);
+    add_filter('pre_wp_mail', $ok, 10, 2);
+    $res = RSL_Mail::run_outbox();
+    remove_filter('pre_wp_mail', $ok, 10);
+    $check('run_outbox() sends up to RUN_MAX', $res === array(RSL_Mail::RUN_MAX, 0), wp_json_encode($res));
 } catch (Throwable $t) {
     $check('the test ran to the end', false, get_class($t) . ': ' . $t->getMessage() . ' (line ' . $t->getLine() . ')');
 } finally {
+    if ($other_db) {
+        $other_db->query($other_db->prepare('SELECT RELEASE_LOCK(%s)', RSL_Mail::lock_name()));
+        $other_db->close();
+    }
+    remove_filter('rsl_mail_drain_seconds', '__return_zero');
+    if ($fx_hold_was === '__unset__') { delete_option('rsl_fixture_mail_hold_until'); } else { update_option('rsl_fixture_mail_hold_until', $fx_hold_was, false); }
     // --- Cleanup (runs after a failure too) -------------------------------------------------------
     remove_filter('pre_wp_mail', $ok, 10);
     remove_filter('pre_wp_mail', $no, 10);

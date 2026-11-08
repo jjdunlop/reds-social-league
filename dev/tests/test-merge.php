@@ -43,6 +43,9 @@ require_once ABSPATH . 'wp-admin/includes/user.php';
 require_once dirname(__DIR__) . '/lib-profile.php';
 global $wpdb;
 add_filter('pre_wp_mail', '__return_false', 999); // nothing is emailed, merges included
+// The fixtures emails (0.24.0) are held for the whole test: its teams and members ask for runs on any published night of their season.
+$fx_hold_started = time();
+RSL_Fixture_Mail::hold(time() + DAY_IN_SECONDS);
 
 $season = '1991-pre';
 $label = RSL_Seasons::label($season);
@@ -617,6 +620,7 @@ try {
         }
     }
     $check('clean up: no league row names a test account, no test account left', $left === 0 && !array_filter(array_map('get_userdata', $users)));
+    RSL_Fixture_Mail::release_hold($fx_hold_started);
     echo "cleaned up\n";
 }
 echo $fails ? "$fails FAILED\n" : "ALL PASSED\n";

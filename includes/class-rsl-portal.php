@@ -600,9 +600,16 @@ class RSL_Portal {
                     // Say what sync_night() actually charged: a late "can't make it" is free for a game
                     // the other team had already pulled out of.
                     $late_fee = empty($result->late) ? 0 : RSL_Payments::late_fees_for_request($result->id);
-                    $done['cant_make'] .= $late_fee > 0
-                        ? ' It\'s past the free cut-off, so a late fee of ' . RSL_Payments::money($late_fee) . ' (both teams\' game fees) is on your team balance — it comes off again if you withdraw before the league sorts it out.'
-                        : (empty($result->late) ? ' No charge — it\'s before the cut-off.' : ' No charge — the other team had already pulled out.');
+                    $fee_words = $late_fee > 0
+                        ? 'It\'s past the free cut-off, so a late fee of ' . RSL_Payments::money($late_fee) . ' (both teams\' game fees) is on your team balance — it comes off again if you withdraw before the league sorts it out.'
+                        : (empty($result->late) ? 'No charge — it\'s before the cut-off.' : 'No charge — the other team had already pulled out.');
+                    if (RSL_Mail_Texts::enabled('cant_make')) {
+                        // 0.24.0: who is emailed, after the real wait (nothing in the code "sorts it out with the other team").
+                        $emails = RSL_Fixture_Mail::cant_make_flash_words(RSL_Courts::get_night($night_id), $team->id);
+                        $done['cant_make'] = 'Thanks for letting us know. ' . ($emails !== '' ? $emails . ' ' : '') . $fee_words;
+                    } else {
+                        $done['cant_make'] .= ' ' . $fee_words;
+                    }
                 }
                 self::flash(is_wp_error($result) ? 'error' : 'success', is_wp_error($result) ? $result->get_error_message() : $done[$type]);
                 return $back_to;

@@ -47,6 +47,9 @@ $rego_id_before = (int) $wpdb->get_var("SELECT COALESCE(MAX(id), 0) FROM " . RSL
 $today = current_time('Y-m-d');
 $day = function ($n) use ($today) { return date('Y-m-d', strtotime($today . ' ' . ($n < 0 ? '' : '+') . intval($n) . ' days')); };
 add_filter('pre_wp_mail', '__return_true');
+// The fixtures emails (0.24.0) are held for the whole test: its active team asks for runs on any published night of its season.
+$fx_hold_started = time();
+RSL_Fixture_Mail::hold(time() + DAY_IN_SECONDS);
 
 $users = array();
 $mk = function ($tag, $role = 'subscriber') use ($suffix, &$users) {
@@ -518,6 +521,7 @@ $wpdb->query($wpdb->prepare("DELETE FROM " . RSL_Database::table('regos') . " WH
 foreach ($saved as $opt => $value) {
     if ($value === '__unset__') { delete_option($opt); } else { update_option($opt, $value); }
 }
+RSL_Fixture_Mail::release_hold($fx_hold_started);
 remove_filter('pre_wp_mail', '__return_true');
 }
 echo $fails ? "$fails FAILED\n" : "ALL PASSED\n";

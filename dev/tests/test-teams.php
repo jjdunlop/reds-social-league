@@ -56,8 +56,15 @@ delete_option(RSL_Seasons::CURRENT_OPTION);
 $check('until one is set, the current season is today\'s', RSL_Seasons::current() === RSL_Seasons::for_date(current_time('Y-m-d')));
 
 // --- Teams ----------------------------------------------------------------------------
+$activated = array();
+$on_activated = function ($team_id) use (&$activated) { $activated[] = intval($team_id); };
+add_action('rsl_team_activated', $on_activated, 5, 1);
 $t1 = RSL_Teams::create($season, array('name' => "Block Party $suffix", 'division' => 'ranked', 'colour' => '#8c2361'));
 $check('create a team', !is_wp_error($t1) && $t1->division === 'ranked' && $t1->colour === '#8c2361');
+$check('an active team made (Add a team, placement) fires rsl_team_activated', !is_wp_error($t1) && $activated === array(intval($t1->id)));
+$activated = array();
+$tp = RSL_Teams::create($season, array('name' => "Pending One $suffix", 'status' => 'pending'));
+$check('a pending one doesn\'t', !is_wp_error($tp) && $activated === array());
 $check('slug is URL-safe', !is_wp_error($t1) && $t1->slug === sanitize_title("Block Party $suffix"));
 $dup = RSL_Teams::create($season, array('name' => "Block Party $suffix"));
 $check('duplicate name in a season refused', is_wp_error($dup) && $dup->get_error_code() === 'rsl_duplicate');
@@ -161,7 +168,10 @@ $check('a season that isn\'t open for sign-up is refused, back to the card', $ms
 $v = $view($cp);
 $check('...and the card opens with what was typed', strpos($v, 'id="rsl-apply" open') !== false && strpos($v, 'value="Too Early ' . $suffix . '"') !== false);
 wp_set_current_user($admin);
+$activated = array();
 $approved = $card_team ? RSL_Teams::approve($card_team->id) : null;
+$check('approving an application fires rsl_team_activated', $card_team && $activated === array(intval($card_team->id)));
+remove_action('rsl_team_activated', $on_activated, 5);
 $code_team = ($approved && !is_wp_error($approved)) ? RSL_Teams::get_by_code($approved->invite_code) : null;
 $joined = $code_team ? RSL_Teams::join_by_code($cq, $approved->invite_code) : null;
 $check('the approved later-season team\'s invite link works at once', $code_team && intval($code_team->id) === intval($card_team->id)

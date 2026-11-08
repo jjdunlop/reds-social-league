@@ -401,8 +401,10 @@ $wpdb->insert(RSL_Database::table('requests'), array('team_id' => $C->id, 'night
     'requested_by' => $person, 'requested_at' => current_time('mysql')));
 $their_req = $wpdb->insert_id;
 $section = RSL_Public_Fixtures::team_section(RSL_Teams::get($A->id));
+// 0.24.0: with the can't-make-it emails on, the confirm names the night by its date (never this week) and promises no sorting out.
 $check('...and with that game already called off by the other team, no charge is named (and no stale "Free until")', strpos($section, 'value="cant_make"') !== false
-    && strpos($section, 'still to play') === false && strpos($section, 'sort it out with the other team') !== false && strpos($section, 'Free until ') === false);
+    && strpos($section, 'still to play') === false && strpos($section, 'make it on ' . date_i18n('D j M', strtotime($nights[3]->night_date)) . '?') !== false
+    && strpos($section, 'sort it out with the other team') === false && strpos($section, 'Free until ') === false);
 remove_filter('pre_option_' . RSL_Payments::SETTINGS_OPTION, $late);
 $wpdb->delete(RSL_Database::table('requests'), array('id' => $their_req));
 $wpdb->update(RSL_Database::table('games'), $was, array('id' => $next->id));
@@ -783,6 +785,48 @@ $check('...nor is one frozen from no Ranked teams (as a failed teams read would 
     wp_json_encode($starts));
 RSL_Ratings::flush();
 RSL_Stats::flush();
+
+// --- 0.24.0: the fixtures emails' actions ------------------------------------------------------
+$fx_fired = array();
+$fx_listen = function ($night_id, $what) use (&$fx_fired) { $fx_fired[] = array(intval($night_id), $what); };
+add_action('rsl_night_changed', $fx_listen, 5, 2);
+$wpdb->insert(RSL_Database::table('nights'), array('season' => $season, 'night_date' => date('Y-m-d', strtotime($today . ' +60 days')), 'type' => 'regular'));
+$xn = RSL_Courts::get_night($wpdb->insert_id);
+$xg = RSL_Fixtures::add_game($xn->id, array('home' => $A->id, 'away' => $B->id, 'court_id' => $cxid, 'start' => '19:00'));
+$check('emails: a game added on a night not published fires nothing', !is_wp_error($xg) && $fx_fired === array());
+RSL_Fixtures::publish_night($xn->id);
+$check('emails: publishing fires published', $fx_fired === array(array(intval($xn->id), 'published')), wp_json_encode($fx_fired));
+$fx_fired = array();
+RSL_Fixtures::publish_night($xn->id);
+$check('emails: publishing a published night fires nothing', $fx_fired === array());
+$xg2 = RSL_Fixtures::add_game($xn->id, array('home' => $C->id, 'away' => $D->id, 'court_id' => intval($cy->id), 'start' => '19:00'));
+$fired_add = $fx_fired;
+$fx_fired = array();
+RSL_Fixtures::delete_game($xg2->id);
+$check('emails: on a published night, adding and removing a game each fire games', $fired_add === array(array(intval($xn->id), 'games'))
+    && $fx_fired === array(array(intval($xn->id), 'games')), wp_json_encode(array($fired_add, $fx_fired)));
+$fx_fired = array();
+RSL_Fixtures::publish_night($xn->id, false, true);
+$check('emails: "Called off? Unpublish" on a night not started is an ordinary unpublish', $fx_fired === array(array(intval($xn->id), 'unpublished')), wp_json_encode($fx_fired));
+$fx_fired = array();
+$xg3 = RSL_Fixtures::add_game($xn->id, array('home' => $C->id, 'away' => $D->id, 'court_id' => intval($cy->id), 'start' => '19:00'));
+RSL_Fixtures::delete_game($xg3->id);
+$check('emails: on a night not published, adding and removing games fire nothing', $fx_fired === array());
+// check_publish(): a game drawn after a live can't-make-it of one of its teams is refused; one drawn before is the usual state.
+$wpdb->insert(RSL_Database::table('requests'), array('team_id' => $A->id, 'night_id' => $xn->id, 'type' => 'cant_make', 'status' => 'active', 'requested_by' => 0,
+    'requested_at' => date('Y-m-d H:i:s', current_time('timestamp') - 600)));
+$xreq = intval($wpdb->insert_id);
+$refused = RSL_Fixtures::check_publish($xn->id);
+$wpdb->update(RSL_Database::table('requests'), array('requested_at' => date('Y-m-d H:i:s', current_time('timestamp') + 600)), array('id' => $xreq));
+$allowed = RSL_Fixtures::check_publish($xn->id);
+$check('check_publish(): refused for a game drawn after a live can\'t-make-it, allowed for one drawn before', is_wp_error($refused) && $refused->get_error_code() === 'rsl_cant_make'
+    && strpos($refused->get_error_message(), $A->name . ' told the league it can\'t make this night but has a game drawn since. Remove that game') === 0 && $allowed === true,
+    is_wp_error($refused) ? $refused->get_error_message() : 'allowed');
+remove_action('rsl_night_changed', $fx_listen, 5);
+$wpdb->delete(RSL_Database::table('requests'), array('id' => $xreq));
+$wpdb->delete(RSL_Database::table('games'), array('night_id' => $xn->id));
+$wpdb->delete(RSL_Database::table('ledger'), array('night_id' => $xn->id));
+$wpdb->delete(RSL_Database::table('nights'), array('id' => $xn->id));
 
 // A night outside new season dates is kept while it has games (it's only removed once cleared).
 RSL_Courts::save_settings($season, array('start' => $nights[0]->night_date, 'end' => $nights[2]->night_date, 'weekday' => 0, 'minutes' => array('ranked' => 60, 'unranked' => 60)));

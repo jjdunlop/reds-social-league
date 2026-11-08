@@ -27,6 +27,15 @@ update_option(RSL_Seasons::CURRENT_OPTION, $season);
 $mails = 0;
 $count_mail = function () use (&$mails) { $mails++; return true; };
 add_filter('pre_wp_mail', $count_mail);
+// 0.24.0: the league contacts' notice (plain, captured) and the fixtures emails' action.
+$notices = array();
+$capture_notice = function ($return, $atts) use (&$notices) { $notices[] = $atts; return $return; };
+add_filter('pre_wp_mail', $capture_notice, 5, 2);
+add_filter('rsl_mail_club_look', '__return_false');
+$fx_fired = array();
+$fx_listen = function ($night_id, $what) use (&$fx_fired) { $fx_fired[] = $what; };
+add_action('rsl_night_changed', $fx_listen, 5, 2);
+$saved_switches = get_option(RSL_Mail_Texts::SWITCH_OPTION, '__unset__');
 $users = array(); // set before the try, so the cleanup can always run
 $parked = $wpdb->get_col("SELECT id FROM " . RSL_Database::table('venues') . " WHERE active = 1");
 if ($parked) { $wpdb->query("UPDATE " . RSL_Database::table('venues') . " SET active = 0 WHERE id IN (" . implode(',', array_map('intval', $parked)) . ")"); }
@@ -75,6 +84,7 @@ $check('the captain can ask for a week off', !is_wp_error($r) && $r->type === 'o
 $r2 = RSL_Requests::request($T(0), $n_next->id, 'double', $caps[0]);
 $check('one live request per night: a new one replaces the old', !is_wp_error($r2) && RSL_Requests::get($r->id)->status === 'cancelled' && RSL_Requests::for_team($T(0))[intval($n_next->id)]->type === 'double');
 $check('the captain can withdraw it', RSL_Requests::cancel($r2->id, $caps[0]) === true && !isset(RSL_Requests::for_team($T(0))[intval($n_next->id)]));
+$check('week off and two games requests, asked or withdrawn, fire no fixtures email action', $fx_fired === array());
 
 // --- The fixtures honour them ------------------------------------------------------------------
 RSL_Requests::request($T(4), $n_next->id, 'off', $caps[4]);     // 4 teams left
@@ -93,8 +103,29 @@ $check('a week off can\'t be changed once fixtures are out', is_wp_error(RSL_Req
 $check('nor can new week-off requests be made', is_wp_error(RSL_Requests::request($T(0), $n_next->id, 'off', $caps[0])));
 $check('"can\'t make it" needs a game that night', is_wp_error(RSL_Requests::request($T(4), $n_next->id, 'cant_make', $caps[4])));
 $before_mails = $mails;
+$fx_fired = array();
+$notices = array();
 $cm = RSL_Requests::request($T(0), $n_next->id, 'cant_make', $caps[0]);
 $check('"can\'t make it" goes to the admins (email sent)', !is_wp_error($cm) && $mails === $before_mails + 1);
+$check('...and fires the fixtures emails\' action', $fx_fired === array('cant_make'), wp_json_encode($fx_fired));
+$notice = $notices ? (string) end($notices)['message'] : '';
+$check('the notice with the can\'t-make-it emails on: who is emailed unless the team takes it back within the wait; never both teams or has been emailed',
+    strpos($notice, 'Unless Req T0 ' . $suffix . ' takes it back within ') !== false && strpos($notice, ', its players are emailed that it can\'t play') !== false
+    && strpos($notice, 'Mark it handled on Social League > Fixtures once it\'s sorted:') !== false
+    && stripos($notice, 'both teams') === false && stripos($notice, 'has been emailed') === false, $notice);
+RSL_Mail_Texts::save_switches(array('fixtures' => 1, 'ref_jobs' => 1)); // can't-make-it emails off
+$notices = array();
+$cm2 = null;
+foreach (array(1, 2, 3) as $i) {
+    $try = RSL_Requests::request($T($i), $n_next->id, 'cant_make', $caps[$i]);
+    if (!is_wp_error($try)) { $cm2 = $try; break; }
+}
+$notice = $notices ? (string) end($notices)['message'] : '';
+$check('with them off, the old line', $cm2 && strpos($notice, 'Sort it out with the other team, then mark it handled on Social League > Fixtures:') !== false, $notice);
+if ($saved_switches === '__unset__') { delete_option(RSL_Mail_Texts::SWITCH_OPTION); } else { update_option(RSL_Mail_Texts::SWITCH_OPTION, $saved_switches, false); }
+$fx_fired = array();
+if ($cm2) { RSL_Requests::cancel($cm2->id, $admin); }
+$check('withdrawing a can\'t-make-it fires the action too', $fx_fired === array('cant_make'), wp_json_encode($fx_fired));
 
 // --- Stats: a week off is not a bye ---------------------------------------------------------------
 // Make last Sunday's night a played round where team 4 took the week off and team 3 was left out.
@@ -166,6 +197,10 @@ $check('admin page lists the night\'s requests', strpos($ahtml, 'Week off:') !==
 $_GET = array();
 wp_set_current_user(0);
 remove_filter('pre_wp_mail', $count_mail);
+remove_filter('pre_wp_mail', $capture_notice, 5);
+remove_filter('rsl_mail_club_look', '__return_false');
+remove_action('rsl_night_changed', $fx_listen, 5);
+if ($saved_switches === '__unset__') { delete_option(RSL_Mail_Texts::SWITCH_OPTION); } else { update_option(RSL_Mail_Texts::SWITCH_OPTION, $saved_switches, false); }
 // Every team in the test's season (however far the test got).
 foreach ($wpdb->get_col($wpdb->prepare("SELECT id FROM " . RSL_Database::table('teams') . " WHERE season = %s", $season)) as $tid) {
     $wpdb->delete(RSL_Database::table('requests'), array('team_id' => $tid));

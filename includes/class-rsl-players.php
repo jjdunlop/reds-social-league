@@ -15,6 +15,15 @@ if (!defined('ABSPATH')) {
 class RSL_Players {
 
     /**
+     * The emails a person turned off (0.24.0): '1' when off, deleted when on, so on is the default.
+     * Weekly: their team's weekly fixtures email (changes, call-offs, owing and the captain's copy
+     * always go). Jobs: the ref jobs email. On the account, naming no other account: nothing for
+     * RSL_Merge.
+     */
+    const WEEKLY_OFF_META = 'rsl_mail_weekly_off';
+    const JOBS_OFF_META = 'rsl_mail_jobs_off';
+
+    /**
      * Highest level played, in plain words, lowest first (the keys are stored — never rename them).
      * 0.22.0 (club decision, 7 Nov 2026): the top two read Played State League and Played Premier League
      * (before, Played club or VVL and State League or higher, which overlapped: State League is VVL); the
@@ -267,6 +276,56 @@ class RSL_Players {
             $gender = is_array($older) ? (string) reset($older) : (string) $older;
         }
         return trim($gender);
+    }
+
+    /** array('weekly' => bool, 'jobs' => bool): true = the email comes. */
+    public static function mail_prefs($user_id) {
+        return array(
+            'weekly' => get_user_meta(intval($user_id), self::WEEKLY_OFF_META, true) !== '1',
+            'jobs' => get_user_meta(intval($user_id), self::JOBS_OFF_META, true) !== '1',
+        );
+    }
+
+    /** Write only the keys given ('weekly', 'jobs' => bool on). Returns the choices after, or false with no account. */
+    public static function set_mail_prefs($user_id, $prefs) {
+        $user_id = intval($user_id);
+        if (!$user_id || !get_userdata($user_id)) {
+            return false;
+        }
+        foreach (array('weekly' => self::WEEKLY_OFF_META, 'jobs' => self::JOBS_OFF_META) as $key => $meta) {
+            if (!is_array($prefs) || !array_key_exists($key, $prefs)) {
+                continue;
+            }
+            if ($prefs[$key]) {
+                delete_user_meta($user_id, $meta);
+            } else {
+                update_user_meta($user_id, $meta, '1');
+            }
+        }
+        return self::mail_prefs($user_id);
+    }
+
+    /** user_id => true when the weekly email is off (the meta read once for them all). */
+    public static function weekly_off_map($user_ids) {
+        return self::off_map($user_ids, self::WEEKLY_OFF_META);
+    }
+
+    /** user_id => true when the ref jobs email is off. */
+    public static function jobs_off_map($user_ids) {
+        return self::off_map($user_ids, self::JOBS_OFF_META);
+    }
+
+    private static function off_map($user_ids, $meta) {
+        $ids = array_values(array_unique(array_filter(array_map('intval', (array) $user_ids))));
+        $out = array();
+        if (!$ids) {
+            return $out;
+        }
+        update_meta_cache('user', $ids);
+        foreach ($ids as $id) {
+            $out[$id] = get_user_meta($id, $meta, true) === '1';
+        }
+        return $out;
     }
 
     /** "a", "a and b", "a, b and c". */

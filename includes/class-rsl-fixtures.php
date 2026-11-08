@@ -94,6 +94,7 @@ class RSL_Fixtures {
         $id = $wpdb->insert_id;
         if (self::is_published($night)) {
             RSL_Payments::sync_night($night->id);
+            do_action('rsl_night_changed', intval($night->id), 'games'); // the fixtures emails (0.24.0)
         }
         return self::get($id);
     }
@@ -108,6 +109,7 @@ class RSL_Fixtures {
     public static function delete_game($game_id, $tidy_supervisors = true) {
         global $wpdb;
         $game = self::get($game_id);
+        $was_published = $game && !empty($game->published_at); // read before the delete
         $wpdb->delete(RSL_Database::table('jobs'), array('type' => 'ref', 'game_id' => $game_id));
         $deleted = (bool) $wpdb->delete(RSL_Database::table('games'), array('id' => $game_id));
         if ($game) {
@@ -117,6 +119,9 @@ class RSL_Fixtures {
             RSL_Payments::sync_night($game->night_id); // its fees come off
             if ($deleted) {
                 self::results_changed($game->season);
+                if ($was_published) {
+                    do_action('rsl_night_changed', intval($game->night_id), 'games'); // the fixtures emails (0.24.0)
+                }
             }
         }
         return $deleted;
@@ -395,14 +400,22 @@ class RSL_Fixtures {
      * season no published Ranked night forgets it (forget_start()), so the
      * next publish freezes it afresh. This is the only place a start is
      * forgotten: reads never do.
+     *
+     * A flip fires rsl_night_changed (0.24.0, the fixtures emails) with
+     * published, unpublished, or called_off: $called_off is the admin form's
+     * "Called off? Unpublish", and counts only for a night that has started
+     * (a stale page or a hand-made post on an upcoming night is an ordinary
+     * unpublish, so it can't close the night's emails for good). Publishing a
+     * night already published fires nothing.
      */
-    public static function publish_night($night_id, $publish = true) {
+    public static function publish_night($night_id, $publish = true, $called_off = false) {
         global $wpdb;
         $night = RSL_Courts::get_night($night_id);
         if (!$night) {
             return new WP_Error('rsl_night', 'That night no longer exists.');
         }
-        if ((bool) $publish !== self::is_published($night)) {
+        $flipped = (bool) $publish !== self::is_published($night);
+        if ($flipped) {
             $wpdb->update(RSL_Database::table('nights'), array('published_at' => $publish ? current_time('mysql') : null), array('id' => intval($night_id)));
         }
         RSL_Payments::sync_night($night_id); // game fees are charged when fixtures are published
@@ -413,6 +426,9 @@ class RSL_Fixtures {
             RSL_Ratings::forget_start($night->season);
         }
         self::results_changed($night->season);
+        if ($flipped) {
+            do_action('rsl_night_changed', intval($night->id), $publish ? 'published' : ($called_off && self::has_started($night) ? 'called_off' : 'unpublished'));
+        }
         return RSL_Courts::get_night($night_id);
     }
 
@@ -431,7 +447,10 @@ class RSL_Fixtures {
      * Whether a night may be published (or unpublished) now: true, or
      * WP_Error saying why not. Publishing needs games, and none for a team
      * that asked for the week off (the draft was made before they asked —
-     * remake it). Unpublishing isn't for a night with results: it would
+     * remake it), nor a game drawn after a live can't-make-it of one of its
+     * teams (0.24.0: its new opponent would be emailed that a game drawn
+     * minutes earlier is off; a game already there when the team said it
+     * can't come is the usual state after one). Unpublishing isn't for a night with results: it would
      * refund the night's fees and hide results the ladder still counts. Nor
      * for one that has started (its results may just not be in yet), unless
      * $called_off: the admin says it didn't go ahead, so its fees come off.
@@ -468,6 +487,20 @@ class RSL_Fixtures {
         if ($still) {
             return new WP_Error('rsl_week_off', implode(', ', $still) . (count($still) === 1 ? ' has' : ' have') . ' asked for the week off but still '
                 . (count($still) === 1 ? 'has a game' : 'have games') . ' in this draft — remake or adjust the fixtures before publishing.');
+        }
+        $cant = RSL_Requests::for_night($night->id, 'cant_make', array('active', 'handled'));
+        $drawn = array();
+        foreach ($games as $g) {
+            foreach (array(intval($g->home_team_id), intval($g->away_team_id)) as $t) {
+                if (isset($cant[$t]) && (string) $g->created_at > (string) $cant[$t]->requested_at) {
+                    $drawn[$t] = $cant[$t]->team_name;
+                }
+            }
+        }
+        if ($drawn) {
+            $one = count($drawn) === 1;
+            return new WP_Error('rsl_cant_make', RSL_Fixture_Mail::join_words(array_values($drawn)) . ' told the league ' . ($one ? 'it' : 'they') . ' can\'t make this night but '
+                . ($one ? 'has a game' : 'have games') . ' drawn since. Remove ' . ($one ? 'that game' : 'those games') . ', or withdraw the can\'t-make-it on this page, before publishing.');
         }
         return true;
     }

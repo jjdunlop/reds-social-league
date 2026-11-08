@@ -133,6 +133,21 @@ class RSL_Payments {
         return max(0, -self::balance($team_id));
     }
 
+    /** Several teams' balances in one query (the fixtures emails): team_id => balance, 0 for a team with no rows. Read only. */
+    public static function balances($team_ids) {
+        global $wpdb;
+        $ids = array_values(array_unique(array_filter(array_map('intval', (array) $team_ids))));
+        $out = array_fill_keys($ids, 0.0);
+        if (!$ids) {
+            return $out;
+        }
+        foreach ((array) $wpdb->get_results("SELECT team_id, COALESCE(SUM(amount), 0) AS balance FROM " . RSL_Database::table('ledger')
+            . " WHERE team_id IN (" . implode(',', $ids) . ") GROUP BY team_id") as $r) {
+            $out[intval($r->team_id)] = round((float) $r->balance, 2);
+        }
+        return $out;
+    }
+
     /** Owing more than the limit: the fixtures leave this team out until it pays. */
     public static function blocked($team_id) {
         return self::owing($team_id) > self::settings()['max_owing'] + 0.001;

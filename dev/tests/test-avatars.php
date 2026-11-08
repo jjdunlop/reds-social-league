@@ -238,7 +238,7 @@ $stub = function ($pre, $args, $url) use (&$http, $svg_for, $query_of, $stage_of
         'cookies' => array(), 'filename' => null);
 };
 add_filter('pre_http_request', $stub, 10, 3);
-$check('setup: schema 14 with teams.avatar_seed and teams.avatar_stage', RSL_Database::schema_current() && RSL_Database::SCHEMA_VERSION === '14'
+$check('setup: schema 14 or later with teams.avatar_seed and teams.avatar_stage', RSL_Database::schema_current() && intval(RSL_Database::SCHEMA_VERSION) >= 14
     && (bool) $wpdb->get_var("SHOW COLUMNS FROM " . RSL_Database::table('teams') . " LIKE 'avatar_seed'")
     && (bool) $wpdb->get_var("SHOW COLUMNS FROM " . RSL_Database::table('teams') . " LIKE 'avatar_stage'"));
 $check('setup: the job, the results hook and the hourly check are hooked, and the job is put off a day by the mail stop',

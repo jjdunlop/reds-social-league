@@ -73,6 +73,8 @@ class RSL_Requests {
         $req = self::get($wpdb->insert_id);
         if ($type === 'cant_make') {
             RSL_Payments::on_cant_make($req);
+            // The fixtures emails (0.24.0) first: the notice words its wait from the same asks entry.
+            do_action('rsl_night_changed', intval($night->id), 'cant_make');
             self::notify_admins($req, $team, $night);
         }
         return $req;
@@ -112,6 +114,7 @@ class RSL_Requests {
         $wpdb->update(RSL_Database::table('requests'), array('status' => 'cancelled'), array('id' => $req->id));
         if ($req->type === 'cant_make') {
             RSL_Payments::on_cant_make_cancelled($req); // fees go back to normal
+            do_action('rsl_night_changed', intval($req->night_id), 'cant_make'); // the fixtures emails: back on
         }
         return true;
     }
@@ -172,17 +175,26 @@ class RSL_Requests {
         return $out;
     }
 
-    /** Email the league contact(s) (Team Balances → Rules; else the site admin) — time-critical, so sent straight away. */
+    /**
+     * Email the league contact(s) (Team Balances → Rules; else the site admin) — time-critical, so sent
+     * straight away. With the can't-make-it emails on (0.24.0) it says who is emailed unless the team
+     * takes it back within the real wait (RSL_Fixture_Mail::cant_make_notice_words(): never "both
+     * teams", never "has been emailed", as the teams' emails wait); else the old line.
+     */
     private static function notify_admins($req, $team, $night) {
         $to = apply_filters('rsl_requests_email', RSL_Payments::contact_emails());
         if (!$to) {
             return;
         }
+        $next = class_exists('RSL_Fixture_Mail') ? RSL_Fixture_Mail::cant_make_notice_words($night, $team) : '';
+        if ($next === '') {
+            $next = 'Sort it out with the other team, then mark it handled on Social League > Fixtures:';
+        }
         $labels = RSL_Fixtures::round_labels($team->season);
         $sent = RSL_Mail::send_now($to, '[Social League] ' . $team->name . " can't make " . $labels[$night->id],
             $team->name . " has told us they can't make their game(s) on " . date_i18n('l j F', strtotime($night->night_date)) . ' (' . $labels[$night->id] . ")"
             . ($req->late ? (RSL_Payments::late_fees_for_request($req->id) > 0 ? ', after the cut-off (they pay both teams\' fees)' : ', after the cut-off, but the other team had already pulled out (no late fee)') : '') . ".\n\n"
-            . "Sort it out with the other team, then mark it handled on Social League > Fixtures:\n"
+            . $next . "\n"
             . admin_url('admin.php?page=' . RSL_Admin_Fixtures::PAGE . '&season=' . $team->season . '&night=' . $night->id) . "\n");
         if (!$sent) {
             error_log('Reds Social League: the "can\'t make it" email for request #' . intval($req->id) . ' could not be sent.');

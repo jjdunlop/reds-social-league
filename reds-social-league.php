@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Reds Social League
  * Description: MURVC's social volleyball league: player registration and social rego, captain team applications, invites and rosters, courts and game nights, fixtures, results, ratings and ladders.
- * Version: 0.23.5
+ * Version: 0.24.0
  * Author: MURVC
  * Requires at least: 6.0
  * Requires PHP: 7.4
@@ -13,7 +13,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('RSL_VERSION', '0.23.5');
+define('RSL_VERSION', '0.24.0');
 define('RSL_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('RSL_PLUGIN_URL', plugin_dir_url(__FILE__));
 
@@ -24,6 +24,8 @@ require_once RSL_PLUGIN_DIR . 'includes/class-rsl-players.php';
 require_once RSL_PLUGIN_DIR . 'includes/class-rsl-rego.php';
 require_once RSL_PLUGIN_DIR . 'includes/class-rsl-teams.php';
 require_once RSL_PLUGIN_DIR . 'includes/class-rsl-mail.php';
+require_once RSL_PLUGIN_DIR . 'includes/class-rsl-mail-texts.php';
+require_once RSL_PLUGIN_DIR . 'includes/class-rsl-fixture-mail.php';
 require_once RSL_PLUGIN_DIR . 'includes/class-rsl-free-agents.php';
 require_once RSL_PLUGIN_DIR . 'includes/class-rsl-public.php';
 require_once RSL_PLUGIN_DIR . 'includes/class-rsl-avatars.php';
@@ -68,13 +70,13 @@ function rsl_schedule_cron() {
 }
 
 function rsl_hourly() {
-    RSL_Mail::drain();
+    RSL_Mail::run_outbox(); // up to RUN_MAX, then the fixtures emails' catch-up
     RSL_Mail::prune();
     RSL_Free_Agents::expire_stale();
     RSL_Free_Agents::deadline_check();
 }
 add_action('rsl_hourly', 'rsl_hourly');
-add_action(RSL_Mail::SEND_HOOK, array('RSL_Mail', 'drain'));
+add_action(RSL_Mail::SEND_HOOK, array('RSL_Mail', 'run_outbox'));
 
 /** The plugin's pages exist and their pretty links work. */
 function rsl_ensure_pages_and_routes() {
@@ -90,6 +92,8 @@ function rsl_deactivate() {
     wp_clear_scheduled_hook('rsl_hourly');
     wp_clear_scheduled_hook(RSL_Mail::SEND_HOOK);
     wp_clear_scheduled_hook(RSL_Avatars::CRON_HOOK);
+    // The fixtures emails' runs carry the night id as their argument: wp_clear_scheduled_hook() without it misses them.
+    wp_unschedule_hook(RSL_Fixture_Mail::HOOK);
     flush_rewrite_rules();
 }
 
@@ -110,6 +114,8 @@ function rsl_init() {
     RSL_Merge::init();
     // Team avatars (0.23.0): the job that fetches queued teams' images.
     RSL_Avatars::register_hooks();
+    // The fixtures emails (0.24.0): the data classes' actions, the runs, the hourly catch-up.
+    RSL_Fixture_Mail::register_hooks();
     RSL_Free_Agents::init();
     new RSL_Public();
     new RSL_Public_Fixtures();

@@ -583,6 +583,50 @@ class RSL_Rego {
         return 'It\'s ' . self::price_label() . ' and lasts 12 months.';
     }
 
+    /**
+     * What the shop sells that would clear someone for a season (pure): both, season, year or
+     * none. A season rego counts only while that season is on sale ($season_on_sale).
+     */
+    public static function offer_kind($season_product, $year_product, $season_on_sale) {
+        $season = $season_product && $season_on_sale;
+        if ($season && $year_product) {
+            return 'both';
+        }
+        if ($season) {
+            return 'season';
+        }
+        return $year_product ? 'year' : 'none';
+    }
+
+    /**
+     * The fixtures emails' rego line (0.24.0): array(kind, words). The season rego is on sale while
+     * the season is open for sign-up (the league page's own rule, rego_pay_needed(): once the next
+     * season's window opens, the season being played drops out of that list and only the yearly
+     * rego can be bought). Words: "$15 for 2026 Post-season or $40 for a year", "$15 for 2026
+     * Post-season", "$40 for 12 months", or '' for none.
+     */
+    public static function offer_for($season) {
+        $season_id = self::season_product_id();
+        $year_id = self::product_id();
+        $on_sale = $season_id > 0 && isset(RSL_Seasons::open_for_signup()[$season]);
+        $kind = self::offer_kind($season_id > 0, $year_id > 0, $on_sale);
+        $label = RSL_Seasons::short_label($season);
+        switch ($kind) {
+            case 'both':
+                $words = self::price_label('season') . ' for ' . $label . ' or ' . self::price_label() . ' for a year';
+                break;
+            case 'season':
+                $words = self::price_label('season') . ' for ' . $label;
+                break;
+            case 'year':
+                $words = self::price_label() . ' for 12 months';
+                break;
+            default:
+                $words = '';
+        }
+        return array('kind' => $kind, 'words' => $words);
+    }
+
     /** Either rego product can only be bought one at a time. */
     public static function sold_individually($sold_individually, $product) {
         $ids = array_values(array_filter(array(self::product_id(), self::season_product_id())));
