@@ -252,6 +252,7 @@ $check('a refused save: nothing written, the notice, and the draft keeps what wa
     && in_array('{money_line} only works on a line of its own.', $d['problems'], true) && $to === $base . '#email-fx_game', wp_json_encode($d));
 wp_set_current_user($admin);
 $page = RSL_Admin_Emails::page_html();
+$first_page = $page; // the screen's script is printed once a request, so this first view has it (checked in part 4)
 $check('...the screen shows the sentences in red on that card and puts the typed text back in its boxes',
     strpos($page, '<strong>This wasn\'t saved:</strong>') !== false && strpos($page, esc_html('{opponnent} isn\'t something the One game email can fill in.')) !== false
     && strpos($page, 'name="subject" value="Bad {opponnent}"') !== false && $draft() === false);
@@ -363,10 +364,11 @@ foreach ($lines as $key => $l) {
     if (strpos($page, 'id="line-' . $key . '"') === false) { $missing[] = "line $key"; }
 }
 $check('the screen: a card for every email and every line', !$missing, implode(', ', $missing));
-$check('the one line about the league\'s other emails', strpos($page, esc_html('The league\'s other emails (free agents, placement, invites, approvals and the league contacts\' can\'t-make-it notice) aren\'t editable here yet.')) !== false);
+// The screen's own fixed sentences are written into its HTML as they are (apostrophes unescaped).
+$check('the one line about the league\'s other emails', strpos($page, 'The league\'s other emails (free agents, placement, invites, approvals and the league contacts\' can\'t-make-it notice) aren\'t editable here yet.') !== false);
 $check('the switches, each with its sentence, and what switching does', strpos($page, 'id="switches"') !== false
     && strpos($page, esc_html(RSL_Mail_Texts::switches()['fixtures']['words'])) !== false
-    && strpos($page, esc_html('Switching one off stops it from then on. Switching it back on doesn\'t send what was missed: it starts with the next change or the next night published.')) !== false);
+    && strpos($page, 'Switching one off stops it from then on. Switching it back on doesn\'t send what was missed: it starts with the next change or the next night published.') !== false);
 $a = strpos($page, 'id="email-fx_game"');
 $fxg = substr($page, $a, strpos($page, 'id="email-fx_double"') - $a);
 $check('a card: who and when, its placeholders with their meanings, a whole line linked to its lines, the built-in wording, the buttons',
@@ -380,7 +382,8 @@ $check('...and its previews, one per shape (Player, Captain), from the sample da
     && strpos($fxg, esc_html(RSL_Mail_Texts::sample('fx_game', 'captain')['subject'])) !== false);
 $check('the forms post to admin-post with the action and a nonce', substr_count($page, 'name="action" value="' . RSL_Admin_Emails::ACTION . '"') === count($emails) + count($lines) + 1
     && strpos($page, 'name="rsl_nonce" value="' . wp_create_nonce(RSL_Admin_Emails::ACTION) . '"') !== false);
-$check('the script sets value and open only (no innerHTML)', strpos($page, 'innerHTML') === false && strpos($page, 'el.value = fill[n]') !== false);
+$check('the script sets value and open only (no innerHTML), printed once a request', strpos($first_page, 'innerHTML') === false && strpos($page, 'innerHTML') === false
+    && substr_count($first_page, 'el.value = fill[n]') === 1 && strpos($page, 'el.value = fill[n]') === false);
 wp_set_current_user($member);
 $check('a member gets nothing', RSL_Admin_Emails::page_html() === '');
 RSL_Mail_Texts::reset_email('fx_game');

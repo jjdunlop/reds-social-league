@@ -531,7 +531,9 @@ $notice = RSL_Fixture_Mail::publish_notice($N0, true, false);
 $check('the Publish notice: when the emails are made, and that unpublishing before then emails nobody; the refs too',
     strpos($notice, 'Players\' emails are made from ' . wp_date('g:ia', $a0['due']) . ' (15 minutes from now)') === 0
     && strpos($notice, 'Unpublish before then and nobody is emailed.') !== false && strpos($notice, 'Refs and court supervisors get their email at the same time.') !== false, $notice);
-$check('the Fixtures screen\'s line before the run', RSL_Fixture_Mail::status_line($N0) === 'Players\' emails are made from ' . wp_date('g:ia', $a0['due']) . '.', RSL_Fixture_Mail::status_line($N0));
+// The night as the screen reads it after the publish ($N0 was read before it, unpublished).
+$N0_now = RSL_Courts::get_night($N0->id);
+$check('the Fixtures screen\'s line before the run', RSL_Fixture_Mail::status_line($N0_now) === 'Players\' emails are made from ' . wp_date('g:ia', $a0['due']) . '.', RSL_Fixture_Mail::status_line($N0_now));
 // With the hold's marker lifted for a moment: one event for the night.
 $lift();
 RSL_Fixtures::publish_night($N0->id, false);
@@ -882,7 +884,8 @@ $check('a run inside the take-back window decides nothing and waits for its end'
 wp_clear_scheduled_hook(RSL_Fixture_Mail::HOOK, array(intval($N1->id)));
 $check('the league contacts\' notice: who is emailed unless the team takes it back within the real wait; never both teams, never has been emailed',
     strpos($na, 'Unless ' . $nm('A') . ' takes it back within 5 minutes, its players are emailed that it can\'t play, and ' . $nm('B') . ' is emailed that the game is off. Mark it handled on Social League > Fixtures once it\'s sorted:') !== false
-    && stripos($na, 'both teams') === false && stripos($na, 'has been emailed') === false, $na);
+    // The notice's late-fee words, (they pay both teams' fees), are about money and older than 0.24.0.
+    && stripos(str_replace('both teams\' fees', '', $na), 'both teams') === false && stripos($na, 'has been emailed') === false, $na);
 // A run cut short by its time budget: the captain first, the rest by later runs, every reader reading the same told line.
 $add_filter('rsl_fixture_mail_seconds', '__return_zero');
 $go($N1->id);
@@ -1399,6 +1402,8 @@ if (intval(date('G', $now_local)) >= 22 || intval(date('G', $now_local)) < 1) {
     $check('...nothing ever again, and an email about it still unsent is taken out of the queue', $count('fx:' . $TN->id . ':') === $n_rows - 1
         && !$wpdb->get_var($wpdb->prepare("SELECT id FROM $outbox WHERE id = %d", $tn_unsent->id)));
     // A night that has started with no state (its first emails never went): a can't-make-it promises nobody an email.
+    // A season has one night a date, so the closed night above moves to yesterday first.
+    $wpdb->update(RSL_Database::table('nights'), array('night_date' => date('Y-m-d', strtotime($today . ' -1 day'))), array('id' => $TN->id));
     $wpdb->insert(RSL_Database::table('nights'), array('season' => $season, 'night_date' => $today, 'type' => 'regular'));
     $TN2 = RSL_Courts::get_night($wpdb->insert_id);
     $extra_nights[] = intval($TN2->id);

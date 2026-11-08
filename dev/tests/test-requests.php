@@ -72,6 +72,7 @@ $admin = $mk('admin', 'administrator');
 $T = function ($i) use ($teams) { return intval($teams[$i]->id); };
 
 // --- Who can ask, and when ------------------------------------------------------------------
+$fx_fired = array(); // the setup's bye and finals fired the action (type); only the requests count from here
 $n_next = $nights[2];
 $n_later = $nights[4];
 $check('a teammate (not captain) can\'t ask', is_wp_error(RSL_Requests::request($T(0), $n_next->id, 'off', $mate)));
@@ -84,7 +85,7 @@ $check('the captain can ask for a week off', !is_wp_error($r) && $r->type === 'o
 $r2 = RSL_Requests::request($T(0), $n_next->id, 'double', $caps[0]);
 $check('one live request per night: a new one replaces the old', !is_wp_error($r2) && RSL_Requests::get($r->id)->status === 'cancelled' && RSL_Requests::for_team($T(0))[intval($n_next->id)]->type === 'double');
 $check('the captain can withdraw it', RSL_Requests::cancel($r2->id, $caps[0]) === true && !isset(RSL_Requests::for_team($T(0))[intval($n_next->id)]));
-$check('week off and two games requests, asked or withdrawn, fire no fixtures email action', $fx_fired === array());
+$check('week off and two games requests, asked or withdrawn, fire no fixtures email action', $fx_fired === array(), wp_json_encode($fx_fired));
 
 // --- The fixtures honour them ------------------------------------------------------------------
 RSL_Requests::request($T(4), $n_next->id, 'off', $caps[4]);     // 4 teams left
