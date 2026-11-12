@@ -15,9 +15,14 @@ them. That covers the Teams screen (applications, teams, rosters, regos),
 Free Agents, Refs & Supervisors, Team Balances and League admins, and any
 list table added later.
 
-- Amounts sort as numbers, dates as dates, and a dropdown or tick box by
-  what it is set to now. An empty cell (or a dash) always goes last.
-- The pay report's Total row stays at the bottom.
+- Amounts sort as numbers, dates as dates, and a dropdown, tick box or text
+  box by what it holds now (so Admin note sorts by the note). An empty cell
+  (or a dash) always goes last. A date printed without a year is read as
+  the one nearest today, so a season across New Year sorts in order.
+- Team Balances sorts Balance by the amount, with teams that owe below
+  zero.
+- The pay report's Total row and each venue's Add court row stay at the
+  bottom. A column that holds only buttons gets no sort button.
 - The season calendar grid and a night's games (which sit under their
   division headings) are left alone, as is any table with merged cells or
   under two rows.

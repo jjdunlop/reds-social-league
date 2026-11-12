@@ -110,6 +110,11 @@ try {
     $check('the season calendar grid is left alone', strpos(file_get_contents(RSL_PLUGIN_DIR . 'includes/class-rsl-admin-courts.php'), '<table class="widefat rsl-calendar" data-nosort>') !== false);
     $check('the pay report\'s Total row stays at the bottom', strpos(file_get_contents(RSL_PLUGIN_DIR . 'includes/class-rsl-admin-officials.php'), '<tr class="rsl-off-total" data-sort-pin>') !== false);
     $check('a night\'s games stay under their division headings (a merged heading row, so the script leaves the table alone)', strpos(file_get_contents(RSL_PLUGIN_DIR . 'includes/class-rsl-admin-fixtures.php'), '<tr class="rsl-fx-division"><td colspan="') !== false);
+    $pay = file_get_contents(RSL_PLUGIN_DIR . 'includes/class-rsl-admin-payments.php');
+    $check('both Team Balances tables sort Balance by the amount (owing below zero), not by the words owes and credit', substr_count($pay, 'data-sort="<?php echo esc_attr(round(floatval($r->balance), 2)); ?>"') === 2);
+    $check('the Add court row stays at the bottom of its venue\'s courts', preg_match('/rsl-new-court-[^\n]*\n\s*<tr data-sort-pin>/', str_replace("\r\n", "\n", file_get_contents(RSL_PLUGIN_DIR . 'includes/class-rsl-admin-courts.php'))) === 1);
+    $check('a date column keeps sorting as dates beside a word, a date with no year takes the nearest one, and a cell sorts by its control and not its button', strpos($js, 'wordsBesideDates') !== false && strpos($js, 'function nearestYear(') !== false && strpos($js, "tag !== 'BUTTON'") !== false && strpos($js, 'function hasValues(') !== false);
+    $check('the arrow has an empty text alternative for screen readers', substr_count($css, '" / "";') === 3);
     $public = '';
     foreach (array('class-rsl-public.php', 'class-rsl-public-fixtures.php', 'class-rsl-portal.php', 'class-rsl-ref-page.php') as $name) {
         $public .= file_get_contents(RSL_PLUGIN_DIR . 'includes/' . $name);

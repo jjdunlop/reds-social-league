@@ -13,9 +13,11 @@
  *  - data-nosort on a table, or on anything around it: never sorted (the
  *    season calendar grid);
  *  - data-nosort on a heading: that column gets no button;
- *  - data-sort="..." on a cell: the value to sort by, in place of its text;
+ *  - data-sort="..." on a cell: the value to sort by, in place of its text
+ *    (a team's balance, whose text reads "owes $150.00");
  *  - data-sort-child on a row: it belongs to the row above and moves with it;
- *  - data-sort-pin on a row: it stays at the bottom (a totals row).
+ *  - data-sort-pin on a row: it keeps its end of the table (the pay report's
+ *    Total row, each venue's Add court row).
  *
  * A table with a merged cell in its body (a night's games under their
  * headings, a "nothing yet" row) is left alone. Sorting is in the browser

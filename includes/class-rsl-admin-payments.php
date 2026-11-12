@@ -152,7 +152,7 @@ class RSL_Admin_Payments {
                     <td><strong><?php echo esc_html($r->team->name); ?></strong></td>
                     <td><?php echo esc_html(RSL_Teams::DIVISIONS[$r->team->division]); ?></td>
                     <td><?php echo esc_html($cap ? $cap->display_name : '—'); ?></td>
-                    <td class="num <?php echo $r->balance < 0 ? 'is-owing' : 'is-ok'; ?>"><?php echo $r->balance < 0 ? 'owes ' . esc_html(RSL_Payments::money(-$r->balance)) : esc_html(RSL_Payments::money($r->balance)); ?></td>
+                    <td class="num <?php echo $r->balance < 0 ? 'is-owing' : 'is-ok'; ?>" data-sort="<?php echo esc_attr(round(floatval($r->balance), 2)); ?>"><?php echo $r->balance < 0 ? 'owes ' . esc_html(RSL_Payments::money(-$r->balance)) : esc_html(RSL_Payments::money($r->balance)); ?></td>
                     <td><?php echo $blocked ? '<span class="rsl-pay-pill blocked">Not fixtured</span>' : ($r->balance < 0 ? '<span class="rsl-pay-pill owing">Owing</span>' : '<span class="rsl-pay-pill ok">OK</span>'); ?></td>
                     <td><a href="<?php echo esc_url(self::url(array('team' => $r->team->id))); ?>">History &amp; adjust</a></td>
                 </tr>
@@ -189,7 +189,7 @@ class RSL_Admin_Payments {
                     <tr>
                         <td><strong><?php echo esc_html($r->team->name); ?></strong></td>
                         <td><?php echo esc_html(RSL_Seasons::label($r->team->season)); ?></td>
-                        <td class="num <?php echo $r->balance < 0 ? 'is-owing' : 'is-ok'; ?>"><?php echo $r->balance < 0 ? 'owes ' . esc_html(RSL_Payments::money(-$r->balance)) : esc_html(RSL_Payments::money($r->balance)) . ' credit'; ?></td>
+                        <td class="num <?php echo $r->balance < 0 ? 'is-owing' : 'is-ok'; ?>" data-sort="<?php echo esc_attr(round(floatval($r->balance), 2)); ?>"><?php echo $r->balance < 0 ? 'owes ' . esc_html(RSL_Payments::money(-$r->balance)) : esc_html(RSL_Payments::money($r->balance)) . ' credit'; ?></td>
                         <td>
                             <?php if ($now): ?>
                                 <form method="post" action="<?php echo esc_url($post); ?>" style="display: flex; gap: 4px; align-items: center;" onsubmit="this.querySelector('button').disabled = true;">

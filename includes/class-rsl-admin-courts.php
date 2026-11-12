@@ -203,7 +203,7 @@ class RSL_Admin_Courts {
                             </tr>
                         <?php endforeach; ?>
                         <?php $f = 'rsl-new-court-' . intval($venue->id); ?>
-                        <tr>
+                        <tr data-sort-pin>
                             <td><form id="<?php echo $f; ?>" method="post" action="<?php echo esc_url($post); ?>"><?php echo self::fields('create_court', array('venue_id' => $venue->id)); ?></form>
                                 <input form="<?php echo $f; ?>" type="text" name="name" placeholder="e.g. Court <?php echo count(RSL_Courts::courts($venue->id, false)) + 1; ?>" required></td>
                             <td><input form="<?php echo $f; ?>" type="time" name="start" value="19:00" step="300" required></td>
