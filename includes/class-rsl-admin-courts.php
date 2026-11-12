@@ -257,7 +257,7 @@ class RSL_Admin_Courts {
         <?php if (empty($venues)): ?>
             <p>Add your venues and courts first, on the <a href="<?php echo esc_url(self::url(array('tab' => 'venues'))); ?>">Venues &amp; courts</a> tab.</p>
         <?php elseif ($nights): ?>
-            <table class="widefat rsl-calendar">
+            <table class="widefat rsl-calendar" data-nosort>
                 <thead><tr><th>Night</th><th>Type</th><?php foreach ($venues as $v): ?><th><?php echo esc_html($v->name); ?></th><?php endforeach; ?><th>Games</th></tr></thead>
                 <tbody>
                     <?php foreach ($nights as $night): ?>

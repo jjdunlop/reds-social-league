@@ -6,6 +6,31 @@ nights, automatic fixtures, results, ratings and ladders, referees and a
 live scoreboard, and team balances. Still to come: the sub list and
 finals (see `CLAUDE.md`).
 
+## Sortable tables (0.25.0)
+
+Every list table on a Social League admin screen sorts when you click a
+column heading: once for A to Z (or low to high, or oldest first), again
+for the other way, and a third time to put the rows back as the page drew
+them. That covers the Teams screen (applications, teams, rosters, regos),
+Free Agents, Refs & Supervisors, Team Balances and League admins, and any
+list table added later.
+
+- Amounts sort as numbers, dates as dates, and a dropdown or tick box by
+  what it is set to now. An empty cell (or a dash) always goes last.
+- The pay report's Total row stays at the bottom.
+- The season calendar grid and a night's games (which sit under their
+  division headings) are left alone, as is any table with merged cells or
+  under two rows.
+- Sorting happens in the browser only: nothing is saved and nothing is
+  asked of the server, so reloading the page shows its own order again.
+- The public pages are not touched: the ladder's order is the ladder.
+
+For maintainers: `RSL_Table_Sort` loads `assets/table-sort.js` and
+`assets/table-sort.css` on the Social League admin screens only. Mark the
+exceptions with `data-nosort` (a table, a wrapper or one heading),
+`data-sort="..."` (a cell's sort value), `data-sort-child` (a row that
+belongs to the row above) and `data-sort-pin` (a totals row).
+
 ## Fixtures emails (0.24.0)
 
 Club decisions, 8 Nov 2026. Until now the league sent no email once a

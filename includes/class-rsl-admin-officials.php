@@ -248,7 +248,7 @@ class RSL_Admin_Officials {
                     <td class="num"><strong><?php echo esc_html(RSL_Officials::money($row['total'])); ?></strong></td></tr>
             <?php endforeach; ?>
             <?php if (!$report): ?><tr><td colspan="4" class="description">No jobs in that range.</td></tr><?php else: ?>
-                <tr class="rsl-off-total"><td>Total</td><td></td><td></td><td class="num"><strong><?php echo esc_html(RSL_Officials::money($grand)); ?></strong></td></tr>
+                <tr class="rsl-off-total" data-sort-pin><td>Total</td><td></td><td></td><td class="num"><strong><?php echo esc_html(RSL_Officials::money($grand)); ?></strong></td></tr>
             <?php endif; ?>
             </tbody></table>
         </div>
