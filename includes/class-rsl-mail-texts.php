@@ -136,11 +136,11 @@ class RSL_Mail_Texts {
                 'lines' => array('money_line', 'rego_line', 'captain_lines', 'opt_out_line'),
                 'shapes' => $first),
             'fx_owing' => array('group' => 'weekly', 'label' => 'Left out for owing', 'switch' => 'fixtures',
-                'to' => 'Every player on a team the fixtures left out because it owed more than the limit. Players who turned the weekly email off get it too.',
+                'to' => 'Every player on a team the fixtures left out because it owed money. Players who turned the weekly email off get it too.',
                 'when' => '15 minutes after the night is published. Never on a finals night.',
                 'subject' => '{round}, {short_date}: {team} isn\'t in the fixtures',
-                'body' => "{team} isn't in the {round} fixtures for {date}. When they were made, the team owed more than {max_owing}, and a team that owes more than that is left out.\n\n{owing_line}\n\n{pay_how}\n\nYour team page:\n{team_page}\n\n{rego_line}\n\n{captain_lines}",
-                'values' => array_merge($c, array('owing', 'max_owing', 'pay_how')),
+                'body' => "{team} isn't in the {round} fixtures for {date}. When they were made, the team owed money, and a team that owes is left out.\n\n{owing_line}\n\n{pay_how}\n\nYour team page:\n{team_page}\n\n{rego_line}\n\n{captain_lines}",
+                'values' => array_merge($c, array('owing', 'pay_how')),
                 'lines' => array('owing_line', 'rego_line', 'captain_lines'),
                 'shapes' => $first),
             'fx_late' => array('group' => 'weekly', 'label' => 'Joined after the draw', 'switch' => 'fixtures',
@@ -247,7 +247,7 @@ class RSL_Mail_Texts {
         $c = self::COMMON;
         $j = self::JOBS_COMMON;
         $cut = array_merge($c, array('cutoff', 'late_fee', 'fee'));
-        $money = array_merge($c, array('owing', 'max_owing', 'pay_needed', 'pay_how', 'next_draw', 'next_round', 'next_date', 'draw_date'));
+        $money = array_merge($c, array('owing', 'pay_how', 'next_draw', 'next_round', 'next_date', 'draw_date'));
         $draw = array_merge($c, array('next_round', 'next_date', 'draw_date'));
         $game = array_merge($c, array('opponent', 'time', 'court', 'venue'));
         $l = function ($group, $label, $fills, $when, $text, $values) {
@@ -267,10 +267,10 @@ class RSL_Mail_Texts {
             'cutoff_finals_captain' => $l('cutoff', 'Finals, the captain', 'cutoff_line', 'A finals night, the captain.',
                 'Can\'t make it? Tell the league straight away. The team page\'s Can\'t make it button doesn\'t work for finals.', $cut),
 
-            'money_owing' => $l('money', 'Owes money', 'money_line', 'The team owes money, up to the limit (or more, when no later regular night is still to be drawn).',
+            'money_owing' => $l('money', 'Owes money, no draw to come', 'money_line', 'The team owes money and no later regular night is still to be drawn.',
                 '{team} owes {owing}. {pay_how}', $money),
-            'money_over' => $l('money', 'Owes more than the limit', 'money_line', 'The team owes more than the limit and a later regular night is still to be drawn.',
-                '{team} owes {owing}. A team that owes more than {max_owing} when fixtures are made is left out of them, so pay at least {pay_needed} before {next_draw}. {pay_how}', $money),
+            'money_over' => $l('money', 'Owes money, a draw to come', 'money_line', 'The team owes money and a later regular night is still to be drawn.',
+                '{team} owes {owing}. Pay it before {next_draw}: a team that owes money when fixtures are made is left out of them. {pay_how}', $money),
             'pay_online' => $l('money', 'How to pay: online', 'pay_how', 'Online top-ups are set up (the top-up product is chosen on Team Balances).',
                 'Anyone on the team can pay on the team page.', $c),
             'pay_direct' => $l('money', 'How to pay: not online', 'pay_how', 'Online top-ups aren\'t set up.',
@@ -280,10 +280,10 @@ class RSL_Mail_Texts {
             'next_draw_undated' => $l('money', 'The next draw, no date', 'next_draw', 'The day the next draw\'s fixtures were due has passed.',
                 'the {next_round} fixtures', $draw),
 
-            'owing_pay' => $l('owing', 'Still owes too much', 'owing_line', 'Still owes more than the limit, and a later regular night is still to be drawn.',
-                'It owes {owing} now. To be in the next draw it needs to owe {max_owing} or less, so pay at least {pay_needed} before {next_draw}.', $money),
-            'owing_paid' => $l('owing', 'Within the limit now', 'owing_line', 'Owes the limit or less now, and a later regular night is still to be drawn.',
-                'Its balance is within the limit now, so it\'s in line for the next draw: {next_draw}.', $money),
+            'owing_pay' => $l('owing', 'Still owes', 'owing_line', 'Still owes money, and a later regular night is still to be drawn.',
+                'It owes {owing} now. To be in the next draw, pay it before {next_draw}.', $money),
+            'owing_paid' => $l('owing', 'Owes nothing now', 'owing_line', 'Owes nothing now, and a later regular night is still to be drawn.',
+                'It owes nothing now, so it\'s in line for the next draw: {next_draw}.', $money),
             'owing_last' => $l('owing', 'No more rounds', 'owing_line', 'No later regular night this season, and the team still owes money.',
                 'It owes {owing} now. There are no more regular rounds this season.', $money),
 
@@ -333,7 +333,7 @@ class RSL_Mail_Texts {
             'say_week_off' => $l('change', 'Now: week off', 'now', 'The team has the week off.',
                 '{team} has the week off, so it has no game on {date}.', $c),
             'say_owing' => $l('change', 'Now: left out for owing', 'now', 'The team was left out for owing.',
-                '{team} isn\'t in the fixtures for {date}: when they were made, it owed more than {max_owing}.', array_merge($c, array('owing', 'max_owing'))),
+                '{team} isn\'t in the fixtures for {date}: when they were made, it owed money.', array_merge($c, array('owing'))),
             'say_late' => $l('change', 'Now: joined after the draw', 'now', 'The team joined after the fixtures were made.',
                 '{team} has no game on {date}: it joined the league after the fixtures were made.', $c),
             'say_no_games' => $l('change', 'Now: no games in the division', 'now', 'The team\'s division has no games that night.',
@@ -435,8 +435,7 @@ class RSL_Mail_Texts {
             'late_fee' => 'The late fee for one game (both teams\' fees)',
             'cutoff' => 'The free cut-off: 7pm Friday 13 November',
             'owing' => 'What the team owes now',
-            'max_owing' => 'The most a team can owe and be in the fixtures',
-            'pay_needed' => 'What the team must pay to be within the limit',
+
             'pay_how' => 'How to pay (a line of its own, see the Money lines)',
             'next_round' => 'The next round still to be drawn',
             'next_date' => 'Its date',

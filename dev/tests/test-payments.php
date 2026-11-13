@@ -4,7 +4,8 @@
  * make it" before/after the cut-off (a late fee per game, kept in step
  * with results; no withdrawing once the night starts; only the first team
  * out of a game pays), charge keys and their backfill, publish/unpublish
- * guards, not fixtured when owing too much, online top-ups (WooCommerce),
+ * guards, not fixtured while owing (0.26.0: any debt to a player, a hidden
+ * tolerance behind it), online top-ups (WooCommerce),
  * "my share of the season", admin adjustments, carrying a balance to next
  * season, who sees what. Refunds: test-refunds.php.
  *
@@ -74,8 +75,12 @@ $c1 = intval(RSL_Courts::courts($hall->id)[0]->id);
 $c2 = intval(RSL_Courts::courts($hall->id)[1]->id);
 $n1 = $nights[0];
 
-$check('default rules: $75 a game, free to pull out until 48 hours before, fixtured while owing $75 or less',
-    RSL_Payments::settings()['game_fee'] == 75 && RSL_Payments::settings()['free_cancel_hours'] === 48 && RSL_Payments::settings()['max_owing'] == 75);
+$check('default rules: $75 a game, free to pull out until 48 hours before, a tolerance of $20 (0.26.0; the old max_owing is gone)',
+    RSL_Payments::settings()['game_fee'] == 75 && RSL_Payments::settings()['free_cancel_hours'] === 48 && RSL_Payments::settings()['tolerance'] == 20
+    && RSL_Payments::TOLERANCE == 20 && !isset(RSL_Payments::settings()['max_owing']));
+update_option(RSL_Payments::SETTINGS_OPTION, array('game_fee' => 75, 'free_cancel_hours' => 48, 'max_owing' => 75, 'contact_emails' => ''), true);
+$check('a limit saved before 0.26.0 is not carried over: the tolerance is still $20', RSL_Payments::settings()['tolerance'] == 20);
+delete_option(RSL_Payments::SETTINGS_OPTION);
 
 // --- Charged when published ------------------------------------------------------------------
 $g1 = RSL_Fixtures::add_game($n1->id, array('home' => $T(0), 'away' => $T(1), 'court_id' => $c1, 'start' => '19:00'));
@@ -94,7 +99,28 @@ RSL_Fixtures::delete_game($g3->id);
 $check('removing a published game takes its fees off', $bal(0) == -75 && $bal(2) == -75);
 
 // --- Owing and the fixtures ------------------------------------------------------------------
-$check('owing $75 is still fixtured', !RSL_Payments::blocked($T(0)));
+// 0.26.0: a team that owes isn't fixtured. Behind that, the draw lets through a team owing no more than the tolerance.
+$check('a team owing one game fee is left out (by default)', RSL_Payments::blocked($T(0)) && RSL_Payments::owing($T(0)) == 75);
+RSL_Payments::adjust($T(0), 55, 'Test part payment', $admin);
+$check('owing the tolerance ($20) is still fixtured', !RSL_Payments::blocked($T(0)) && RSL_Payments::owing($T(0)) == 20);
+RSL_Payments::adjust($T(0), -0.01, 'Test cent', $admin);
+$check('a cent over the tolerance is not', RSL_Payments::blocked($T(0)));
+$card_as_captain = function () use ($teams, $caps) { $was = get_current_user_id(); wp_set_current_user($caps[0]); $h = RSL_Payments::team_card($teams[0]); wp_set_current_user($was); return $h; };
+$card_over = $card_as_captain();
+$check('the team page says what to pay and that a team that owes isn\'t fixtured, never the tolerance',
+    strpos($card_over, 'Your team isn\'t fixtured while it owes money. Pay $20.01 to be in the next fixtures.') !== false
+    && stripos($card_over, 'tolerance') === false && stripos($card_over, 'or less') === false && stripos($card_over, 'owing more than') === false, $card_over);
+RSL_Payments::adjust($T(0), 10.01, 'Test part payment', $admin);
+$card_within = $card_as_captain();
+$check('within the tolerance the team is still told to pay: a team that owes isn\'t fixtured',
+    !RSL_Payments::blocked($T(0)) && strpos($card_within, 'Pay $10 before Monday: a team that owes money isn\'t fixtured.') !== false
+    && stripos($card_within, 'tolerance') === false && stripos($card_within, 'or less') === false && stripos($card_within, 'owing more than') === false, $card_within);
+RSL_Payments::save_settings(array('tolerance' => 0));
+$check('a tolerance of 0 leaves out any debt at all', RSL_Payments::blocked($T(0)) && RSL_Payments::settings()['tolerance'] == 0);
+RSL_Payments::adjust($T(0), -65, 'Test back to one game fee', $admin);
+// The rest of this section, and the sections after it, were written for a tolerance of one game fee.
+RSL_Payments::save_settings(array('tolerance' => 75));
+$check('owing $75 is still fixtured at a tolerance of $75', !RSL_Payments::blocked($T(0)) && RSL_Payments::owing($T(0)) == 75);
 RSL_Payments::adjust($T(0), -75, 'Test charge', $admin);
 $check('owing more than $75 is not', RSL_Payments::blocked($T(0)) && RSL_Payments::owing($T(0)) == 150);
 $plan = RSL_Pairing::plan($nights[1]->id);
@@ -111,14 +137,14 @@ foreach (RSL_Fixtures::games_for_night($nights[1]->id) as $g) { RSL_Fixtures::de
 
 // --- "Can't make it" ------------------------------------------------------------------------------
 // Before the cut-off: no fee for either team in that game.
-RSL_Payments::save_settings(array('game_fee' => 75, 'free_cancel_hours' => 0, 'max_owing' => 75));
+RSL_Payments::save_settings(array('game_fee' => 75, 'free_cancel_hours' => 0, 'tolerance' => 75));
 $before = array($bal(2), $bal(3));
 $r = RSL_Requests::request($T(2), $n1->id, 'cant_make', $caps[2]);
 $check('before the cut-off: free', !is_wp_error($r) && !$r->late && $bal(2) == $before[0] + 75 && $bal(3) == $before[1] + 75);
 RSL_Requests::cancel($r->id, $caps[2]);
 $check('"we can make it after all" puts the fees back', $bal(2) == $before[0] && $bal(3) == $before[1]);
 // After the cut-off: the withdrawing team pays its own fee and the other team's.
-RSL_Payments::save_settings(array('game_fee' => 75, 'free_cancel_hours' => 336, 'max_owing' => 75));
+RSL_Payments::save_settings(array('game_fee' => 75, 'free_cancel_hours' => 336, 'tolerance' => 75));
 $r = RSL_Requests::request($T(2), $n1->id, 'cant_make', $caps[2]);
 $check('after the cut-off: late', !is_wp_error($r) && (int) $r->late === 1);
 $check('...the withdrawing team pays double ($150 in all)', $bal(2) == $before[0] + 75 - 150, (string) $bal(2));
@@ -127,9 +153,9 @@ $check('...and can\'t be charged twice by asking again', is_wp_error(RSL_Request
 RSL_Requests::cancel($r->id, $caps[2]);
 $check('withdrawing a late one undoes the late fee', $bal(2) == $before[0] && $bal(3) == $before[1]);
 // Only the first team out of a game pays for it: D pulls out early (free), then C late — the game was already off.
-RSL_Payments::save_settings(array('game_fee' => 75, 'free_cancel_hours' => 0, 'max_owing' => 75));
+RSL_Payments::save_settings(array('game_fee' => 75, 'free_cancel_hours' => 0, 'tolerance' => 75));
 $first = RSL_Requests::request($T(3), $n1->id, 'cant_make', $caps[3]);
-RSL_Payments::save_settings(array('game_fee' => 75, 'free_cancel_hours' => 336, 'max_owing' => 75));
+RSL_Payments::save_settings(array('game_fee' => 75, 'free_cancel_hours' => 336, 'tolerance' => 75));
 $second = RSL_Requests::request($T(2), $n1->id, 'cant_make', $caps[2]);
 $check('pulling out late of a game the other team had already left (for free) costs nothing', !is_wp_error($first) && !$first->late && !is_wp_error($second) && (int) $second->late === 1
     && $bal(2) == $before[0] + 75 && $bal(3) == $before[1] + 75
@@ -146,7 +172,7 @@ $check('...but once the first one is withdrawn, the late one is the first out an
 $check('...and now carries the $150 late fee', RSL_Payments::late_fees_for_request($second->id) == 150);
 RSL_Requests::cancel($second->id, $caps[2]);
 $check('...and withdrawing it too puts the fees back', $bal(2) == $before[0] && $bal(3) == $before[1]);
-RSL_Payments::save_settings(array('game_fee' => 75, 'free_cancel_hours' => 48, 'max_owing' => 75));
+RSL_Payments::save_settings(array('game_fee' => 75, 'free_cancel_hours' => 48, 'tolerance' => 75));
 
 // --- Every charge is keyed, so nothing is charged twice -----------------------------------------------
 $ledger = RSL_Database::table('ledger');
@@ -270,7 +296,7 @@ $check('...and the night view says it\'s still in the draft', strpos($fhtml, 'st
 $_GET = array();
 RSL_Fixtures::delete_game($wg->id);
 wp_set_current_user(0);
-RSL_Payments::save_settings(array('game_fee' => 75, 'free_cancel_hours' => 48, 'max_owing' => 75));
+RSL_Payments::save_settings(array('game_fee' => 75, 'free_cancel_hours' => 48, 'tolerance' => 75));
 
 // --- Online top-ups -----------------------------------------------------------------------------------
 $check('only the team\'s players can top up', is_wp_error(RSL_Payments::start_topup($T(0), $outsider, 75)));

@@ -777,6 +777,9 @@ class RSL_Portal {
         ob_start();
         ?>
         <?php echo self::season_field('team_season', $choices, (string) $v['season']); ?>
+        <?php foreach (RSL_Promo::form_lines($choices) as $words): ?>
+            <p class="rsl-hint rsl-promo"><?php echo esc_html($words); ?></p>
+        <?php endforeach; ?>
         <label class="rsl-field">Team name <input type="text" name="team_name" maxlength="100" value="<?php echo esc_attr($v['name']); ?>"<?php echo $req; ?>></label>
         <label class="rsl-field">Division
             <select name="team_division"><?php foreach (RSL_Teams::DIVISIONS as $key => $label): ?><option value="<?php echo esc_attr($key); ?>"<?php selected($v['division'], $key); ?>><?php echo esc_html($label); ?></option><?php endforeach; ?></select>
@@ -1368,6 +1371,8 @@ class RSL_Portal {
         ?>
         <div class="rsl-card">
             <p><strong>Your application for <?php echo esc_html($pending->name); ?> is waiting for approval.</strong> <?php echo $waiting !== '' ? esc_html($waiting) : (!empty($pending->rolled_from) ? 'We\'ll email you when it\'s approved, and your players get their invites then.' : 'We\'ll email you when it\'s approved — then you can invite your players.'); ?></p>
+            <?php $promo = RSL_Promo::pending_line($pending); ?>
+            <?php if ($promo !== ''): ?><p class="rsl-hint rsl-promo"><?php echo esc_html($promo); ?></p><?php endif; ?>
             <form method="post" onsubmit="return confirm('Withdraw your application for <?php echo esc_js($pending->name); ?>?');"><?php echo self::fields('withdraw', array('team_id' => $pending->id)); ?><button type="submit" class="rsl-btn rsl-btn-secondary">Withdraw application</button></form>
         </div>
         <?php
@@ -1446,7 +1451,7 @@ class RSL_Portal {
                     <p class="rsl-meta"><?php echo esc_html(RSL_Teams::DIVISIONS[$team->division]); ?> &middot; <?php echo $is_captain ? 'You\'re the captain' : 'You\'re on this team'; ?></p></div>
             </div>
             <?php if ($bal < 0): ?>
-                <p class="rsl-balance-line <?php echo $blocked ? 'is-blocked' : 'is-owing'; ?>"><strong>Team balance: owes <?php echo esc_html(RSL_Payments::money(-$bal)); ?></strong><?php if ($blocked): ?> — not fixtured until it's paid down.<?php endif; ?></p>
+                <p class="rsl-balance-line <?php echo $blocked ? 'is-blocked' : 'is-owing'; ?>"><strong>Team balance: owes <?php echo esc_html(RSL_Payments::money(-$bal)); ?></strong><?php echo $blocked ? ' — not fixtured until it\'s paid.' : ' — pay it before the next fixtures are made.'; ?></p>
             <?php endif; ?>
             <p class="rsl-team-open"><a class="rsl-btn" href="<?php echo esc_url($url); ?>">Open team page</a>
                 <span class="rsl-hint"><?php echo $is_captain ? 'Add players, make requests and set team preferences there.' : 'Your fixtures, teammates and the team balance are there.'; ?></span></p>
@@ -1564,6 +1569,8 @@ class RSL_Portal {
         ?>
         <div class="rsl-portal rsl-team-tools">
             <h3 class="rsl-division">Players (<?php echo count($members); ?>)</h3>
+            <?php $promo = RSL_Promo::team_line($team); ?>
+            <?php if ($promo !== ''): ?><p class="rsl-hint rsl-promo"><?php echo esc_html($promo); ?></p><?php endif; ?>
             <ul class="rsl-roster">
                 <?php foreach ($members as $m): ?>
                     <?php $c = RSL_Rego::clearance_for($m->user_id, $team->season); // judged for the team's season: a rego paid ahead counts ?>
@@ -1714,6 +1721,7 @@ class RSL_Portal {
             .rsl-row p { flex: 1 1 100%; margin: 4px 0; }
             .rsl-inline-form { display: inline; margin: 0 4px 0 0; }
             .rsl-hint { color: var(--rsl-muted); font-size: 14px; }
+            .rsl-hint.rsl-promo { color: #2e7d32; font-weight: 600; }
             .rsl-roster { list-style: none; margin: 0; padding: 0; }
             .rsl-roster li { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--rsl-border); }
             .rsl-roster li > span:first-child { flex: 1 1 auto; }

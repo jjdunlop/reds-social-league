@@ -291,7 +291,7 @@ $rego_product = $mk_product('rego');
 $s_now = RSL_Payments::settings();
 $save_rules = function ($extra) use ($s_now) {
     return RSL_Admin_Payments::process(array_merge(array('rsl_nonce' => wp_create_nonce('rsl_payments_action'), 'do' => 'save_settings', 'game_fee' => $s_now['game_fee'],
-        'free_cancel_hours' => $s_now['free_cancel_hours'], 'max_owing' => $s_now['max_owing'], 'contact_emails' => $s_now['contact_emails']), $extra));
+        'free_cancel_hours' => $s_now['free_cancel_hours'], 'tolerance' => $s_now['tolerance'], 'contact_emails' => $s_now['contact_emails']), $extra));
 };
 $save_rego = function ($year_id, $season_id) use ($season) {
     return RSL_Admin::process(array('rsl_nonce' => wp_create_nonce('rsl_team_action'), 'season' => $season, 'do' => 'save_rego_product', 'product_id' => $year_id, 'season_product_id' => $season_id));

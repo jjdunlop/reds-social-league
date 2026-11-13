@@ -291,29 +291,25 @@ class RSL_Fixture_Mail {
         return 'cutoff_' . $who;
     }
 
-    /** The money line: '' at 0 or in credit; money_over when over the limit with a draw still to come; else money_owing. */
-    public static function money_choice($balance, $max_owing, $has_next) {
+    /**
+     * The money line: '' at 0 or in credit; money_over when the team owes and a draw is still to come
+     * (pay it before then); else money_owing. Since 0.26.0 any debt counts: players are told a team that
+     * owes isn't fixtured, and never the tolerance the draw allows behind that (RSL_Payments::blocked()).
+     */
+    public static function money_choice($balance, $has_next) {
         $owing = -1 * (float) $balance;
         if ($owing < 0.005) {
             return '';
         }
-        return $owing > (float) $max_owing + 0.001 && $has_next ? 'money_over' : 'money_owing';
+        return $has_next ? 'money_over' : 'money_owing';
     }
 
-    /** The left-out-for-owing line. */
-    public static function owing_choice($owing, $max_owing, $has_next) {
+    /** The left-out-for-owing line: still owes (pay it), owes nothing now, or owes with no round left. */
+    public static function owing_choice($owing, $has_next) {
         if ($has_next) {
-            return (float) $owing > (float) $max_owing + 0.001 ? 'owing_pay' : 'owing_paid';
+            return (float) $owing >= 0.005 ? 'owing_pay' : 'owing_paid';
         }
         return (float) $owing >= 0.005 ? 'owing_last' : '';
-    }
-
-    /** What to pay to be within the limit: owing − limit rounded up to the cent, at least a cent when over it; 0 when not over. */
-    public static function pay_needed($owing, $max_owing) {
-        if ((float) $owing <= (float) $max_owing + 0.001) {
-            return 0.0;
-        }
-        return max(0.01, ceil(round(((float) $owing - (float) $max_owing) * 100, 2)) / 100);
     }
 
     /**
@@ -1518,7 +1514,7 @@ class RSL_Fixture_Mail {
             'hist' => $entry['hist'],
             'was_games' => null,
             'was_base' => '',
-            'money' => array('balance' => isset($team['balance']) ? $team['balance'] : 0.0, 'max' => (float) $settings['max_owing'],
+            'money' => array('balance' => isset($team['balance']) ? $team['balance'] : 0.0,
                 'fee' => (float) $settings['game_fee'], 'online' => RSL_Payments::product_id() > 0, 'next' => $snap ? $snap['next'] : null),
             'cutoff' => array('now' => current_time('timestamp'), 'until' => $snap ? $snap['until'] : null),
             'sit' => $snap && isset($snap['sit'][$team['division']]) ? $snap['sit'][$team['division']] : array('in_draw' => 0, 'playing' => 0),
@@ -1647,8 +1643,6 @@ class RSL_Fixture_Mail {
         $owing = max(0.0, -1 * (float) $c['money']['balance']);
         $next = $c['money']['next'];
         $values['owing'] = $money($owing);
-        $values['max_owing'] = $money($c['money']['max']);
-        $values['pay_needed'] = $money(self::pay_needed($owing, $c['money']['max']));
         $values['next_round'] = $next ? (string) $next['round'] : '';
         $values['next_date'] = $next ? date_i18n('l j F', strtotime($next['date'])) : '';
         $values['draw_date'] = $next && $next['draw_date'] !== '' ? date_i18n('l j F', strtotime($next['draw_date'])) : '';
@@ -1718,11 +1712,11 @@ class RSL_Fixture_Mail {
             $L['cutoff_line'] = RSL_Mail_Texts::line($cut, $values);
         }
         if (in_array($key, self::MONEY_KEYS, true)) {
-            $m = self::money_choice($c['money']['balance'], $c['money']['max'], (bool) $next);
+            $m = self::money_choice($c['money']['balance'], (bool) $next);
             $L['money_line'] = $m !== '' ? RSL_Mail_Texts::line($m, $values) : '';
         }
         if ($key === 'fx_owing') {
-            $o = self::owing_choice($owing, $c['money']['max'], (bool) $next);
+            $o = self::owing_choice($owing, (bool) $next);
             $L['owing_line'] = $o !== '' ? RSL_Mail_Texts::line($o, $values) : '';
         }
         if ($key === 'fx_late') {
@@ -2312,7 +2306,7 @@ class RSL_Fixture_Mail {
             'night' => array('id' => 0, 'season' => $season, 'date' => $date, 'type' => 'regular', 'note' => $key === 'fx_off' ? 'Courts closed for a school event' : '', 'round' => 'Round 3'),
             'games' => $games, 'base' => $base, 'version' => $h, 'hist' => $hist,
             'was_games' => $key === 'fx_changed' ? array($g2) : null, 'was_base' => 'game',
-            'money' => array('balance' => -2 * $fee, 'max' => (float) $settings['max_owing'], 'fee' => $fee, 'online' => RSL_Payments::product_id() > 0,
+            'money' => array('balance' => -2 * $fee, 'fee' => $fee, 'online' => RSL_Payments::product_id() > 0,
                 'next' => array('night_id' => 0, 'date' => $next, 'draw_date' => date('Y-m-d', strtotime($next . ' -6 days')), 'round' => 'Round 4')),
             'cutoff' => array('now' => current_time('timestamp'), 'until' => strtotime($date . ' 19:00') - $settings['free_cancel_hours'] * HOUR_IN_SECONDS),
             'sit' => array('in_draw' => 9, 'playing' => 8),

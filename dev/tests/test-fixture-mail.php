@@ -6,7 +6,7 @@
  * decide() (every row of the spec's table, the flag rows' order), wording_for() (every row, the
  * opt-out on each weekly kind, owing, cm_out and the captain never stopped, an opted-out reader
  * never told about an email they never got), cutoff_choice(), money_choice(), owing_choice(),
- * pay_needed(), next_draw() (published ahead and out of order, byes and finals skipped, a draw
+ * next_draw() (published ahead and out of order, byes and finals skipped, a draw
  * date passed, a night before today), now_choice(), delay_for(), wait_words(), join_words() /
  * or_words(), RSL_Rego::offer_kind(), RSL_Mail_Texts::fill() (empty lines, an empty team page
  * with its label, braces in a value, a line value never re-scanned, newlines) and problems()
@@ -186,14 +186,17 @@ $check('cutoff_choice: before, after, finals, the captain, no game on', RSL_Fixt
     && RSL_Fixture_Mail::cutoff_choice(300, 200, 'regular', true, true) === 'cutoff_passed_captain' && RSL_Fixture_Mail::cutoff_choice(300, 200, 'finals', true, true) === 'cutoff_finals_captain'
     && RSL_Fixture_Mail::cutoff_choice(100, 200, 'finals', false, true) === 'cutoff_finals_player' && RSL_Fixture_Mail::cutoff_choice(100, 200, 'regular', true, false) === ''
     && RSL_Fixture_Mail::cutoff_choice(100, null, 'regular', false, true) === 'cutoff_player');
-$check('money_choice: nothing at 0 or in credit; owing; over the limit with a draw to come; over it with none', RSL_Fixture_Mail::money_choice(0, 75, true) === ''
-    && RSL_Fixture_Mail::money_choice(40, 75, true) === '' && RSL_Fixture_Mail::money_choice(-75, 75, true) === 'money_owing'
-    && RSL_Fixture_Mail::money_choice(-150, 75, true) === 'money_over' && RSL_Fixture_Mail::money_choice(-150, 75, false) === 'money_owing');
-$check('owing_choice: pay, paid, last, nothing', RSL_Fixture_Mail::owing_choice(150, 75, true) === 'owing_pay' && RSL_Fixture_Mail::owing_choice(75, 75, true) === 'owing_paid'
-    && RSL_Fixture_Mail::owing_choice(40, 75, false) === 'owing_last' && RSL_Fixture_Mail::owing_choice(0, 75, false) === '');
-$check('pay_needed: rounds up to the cent; a limit of 0; nothing when not over', abs(RSL_Fixture_Mail::pay_needed(150, 75) - 75) < 0.001
-    && abs(RSL_Fixture_Mail::pay_needed(100.333, 75) - 25.34) < 0.001 && abs(RSL_Fixture_Mail::pay_needed(75.0005, 75) - 0) < 0.001
-    && abs(RSL_Fixture_Mail::pay_needed(75.01, 75) - 0.01) < 0.001 && abs(RSL_Fixture_Mail::pay_needed(10, 0) - 10) < 0.001);
+$check('money_choice (0.26.0): nothing at 0 or in credit; any debt with a draw to come is pay before the draw; with none, plain owing', RSL_Fixture_Mail::money_choice(0, true) === ''
+    && RSL_Fixture_Mail::money_choice(40, true) === '' && RSL_Fixture_Mail::money_choice(-5, true) === 'money_over'
+    && RSL_Fixture_Mail::money_choice(-150, true) === 'money_over' && RSL_Fixture_Mail::money_choice(-150, false) === 'money_owing');
+$check('owing_choice (0.26.0): still owes (any amount), owes nothing, last, nothing', RSL_Fixture_Mail::owing_choice(150, true) === 'owing_pay' && RSL_Fixture_Mail::owing_choice(5, true) === 'owing_pay'
+    && RSL_Fixture_Mail::owing_choice(0, true) === 'owing_paid' && RSL_Fixture_Mail::owing_choice(40, false) === 'owing_last' && RSL_Fixture_Mail::owing_choice(0, false) === '');
+$tolerance_words = array();
+foreach (RSL_Mail_Texts::emails() as $k => $e) { if (preg_match('/max_owing|pay_needed|limit|tolerance/i', $e['subject'] . ' ' . $e['body'])) { $tolerance_words[] = $k; } }
+foreach (RSL_Mail_Texts::lines() as $k => $l) { if (preg_match('/max_owing|pay_needed|limit|tolerance/i', $l['text'])) { $tolerance_words[] = $k; } }
+$check('no email can name the tolerance or a limit: pay_needed() and the {max_owing} / {pay_needed} values are gone, and no built-in text has the words',
+    !method_exists('RSL_Fixture_Mail', 'pay_needed') && !isset(RSL_Mail_Texts::placeholders()['max_owing']) && !isset(RSL_Mail_Texts::placeholders()['pay_needed'])
+    && !$tolerance_words, implode(', ', $tolerance_words));
 $today0 = '2030-06-10';
 $day = function ($n) use ($today0) { return date('Y-m-d', strtotime($today0 . ' ' . ($n < 0 ? '' : '+') . $n . ' days')); };
 $nt = function ($id, $date, $type = 'regular', $published = false) { return (object) array('id' => $id, 'night_date' => $date, 'type' => $type, 'published_at' => $published ? '2030-01-01 00:00:00' : null); };
@@ -348,7 +351,7 @@ try {
 // --- Setup -----------------------------------------------------------------------------------
 RSL_Seasons::set_signup($signup_pin);
 update_option(RSL_Seasons::CURRENT_OPTION, $season);
-RSL_Payments::save_settings(array('game_fee' => 75, 'max_owing' => 75, 'free_cancel_hours' => 0));
+RSL_Payments::save_settings(array('game_fee' => 75, 'tolerance' => 75, 'free_cancel_hours' => 0)); // the scenario was built on a tolerance of one game fee
 update_option(RSL_Payments::PRODUCT_OPTION, 0);                 // no online top-up: "pay the league directly"
 update_option(RSL_Rego::PRODUCT_OPTION, 999999990);              // made-up products: their prices fall back to $40 and $15
 update_option(RSL_Rego::SEASON_PRODUCT_OPTION, 999999991);
@@ -576,7 +579,10 @@ $check('the fixtures line inline, while the season is the current one', $fixture
 $check('a player\'s weekly email has the opt-out line; the captain\'s doesn\'t',
     strpos($pa1->body, 'Don\'t want this weekly email? Turn it off on your league page: ' . RSL_Portal::url() . '#rsl-emails') !== false
     && strpos($body($N0->id, $A, 1, $cap['A']), 'Don\'t want this weekly email?') === false);
-$check('money owing within the limit (one game fee): the balance and how to pay', strpos($pa1->body, $nm('A') . ' owes $75. Online payment isn\'t set up yet, so pay the league directly.') !== false);
+$check('money owing (one game fee, inside the tolerance): still told to pay it before the next draw, and how; the tolerance is never named',
+    strpos($pa1->body, $nm('A') . ' owes $75. Pay it before the Round 2 fixtures, which come out on ' . date_i18n('l j F', strtotime($n[1]->night_date . ' -6 days'))
+        . ': a team that owes money when fixtures are made is left out of them. Online payment isn\'t set up yet, so pay the league directly.') !== false
+    && stripos($pa1->body, 'tolerance') === false && stripos($pa1->body, 'or less') === false, $pa1->body);
 // Privacy: no body names anyone on another team, or holds an email address; no home or away.
 $people = array();
 foreach (RSL_Teams::members_for_season($season) as $tid => $list) {
@@ -632,8 +638,9 @@ $N1 = $n[1];
 $draw1 = date_i18n('l j F', strtotime($N1->night_date . ' -6 days'));
 $jb = $body($N0->id, $T['J']->id, 1, $p['J1']);
 $check('left out for owing (reaching a player who turned the weekly email off): what it owes now, what to pay before the next draw',
-    strpos($jb, $nm('J') . ' isn\'t in the Round 1 fixtures for ' . $long($N0) . '. When they were made, the team owed more than $75') !== false
-    && strpos($jb, 'It owes $200 now. To be in the next draw it needs to owe $75 or less, so pay at least $125 before the Round 2 fixtures, which come out on ' . $draw1 . '.') !== false
+    strpos($jb, $nm('J') . ' isn\'t in the Round 1 fixtures for ' . $long($N0) . '. When they were made, the team owed money, and a team that owes is left out.') !== false
+    && strpos($jb, 'It owes $200 now. To be in the next draw, pay it before the Round 2 fixtures, which come out on ' . $draw1 . '.') !== false
+    && strpos($jb, '$75') === false && strpos($jb, '$125') === false
     && intval($mail($N0->id, $T['J']->id, 1, $p['J1'])->priority) === RSL_Mail::PRIORITY_NORMAL, $jb);
 $kb = $body($N0->id, $T['K']->id, 1, $cap['K']);
 $check('joined after the draw (approved after the games were made): no game, the next draw', strpos($kb, $nm('K') . ' joined the league after the Round 1 fixtures were made, so it has no game on ' . $long($N0) . '.') !== false
@@ -641,10 +648,10 @@ $check('joined after the draw (approved after the games were made): no game, the
 $ub = $body($N0->id, $T['U']->id, 1, $cap['U']);
 $check('no games in the division', strpos($ub, 'There are no Unranked games in Round 1 on ' . $long($N0) . ', so ' . $nm('U') . ' has no game and no game fee that night.') !== false, $ub);
 $eb = $body($N0->id, $T['E']->id, 1, $p['E1']);
-$check('two games: one line each, the fees for both, and over the limit with a draw still to come',
+$check('two games: one line each, the fees for both, and owing with a draw still to come',
     strpos($eb, $nm('E') . ' has 2 games on ' . $long($N0) . ":\n8pm on Court 1 at $hall_name v " . $nm('F') . "\n9pm on Court 1 at $hall_name v " . $nm('G')) !== false
     && strpos($eb, 'Each game is a game fee, so that\'s $150 for the night.') !== false
-    && strpos($eb, $nm('E') . ' owes $150. A team that owes more than $75 when fixtures are made is left out of them, so pay at least $75 before the Round 2 fixtures, which come out on ' . $draw1 . '.') !== false
+    && strpos($eb, $nm('E') . ' owes $150. Pay it before the Round 2 fixtures, which come out on ' . $draw1 . ': a team that owes money when fixtures are made is left out of them.') !== false
     && $mail($N0->id, $T['E']->id, 1, $p['E1'])->subject === 'Round 1, ' . $short($N0) . ': ' . $nm('E') . ' has 2 games', $eb);
 $capa = $body($N0->id, $A, 1, $cap['A']);
 $check('the captain\'s copy (opted out, still sent): teammates not cleared by first name only, and asked for two games, got one',
@@ -685,8 +692,8 @@ $c['money']['next'] = null;
 $m2 = RSL_Fixture_Mail::compose('fx_game', $c)['body'];
 $c['money']['balance'] = 20;
 $m3 = RSL_Fixture_Mail::compose('fx_game', $c)['body'];
-$check('money: over the limit with the next draw\'s date passed (no date); no draw to come; online; in credit nothing',
-    strpos($m1, 'so pay at least ' . RSL_Payments::money(2 * $fee - RSL_Payments::settings()['max_owing']) . ' before the Round 4 fixtures. ') !== false
+$check('money: owing with the next draw\'s date passed (no date); no draw to come; online; in credit nothing',
+    strpos($m1, 'Block Party owes ' . RSL_Payments::money(2 * $fee) . '. Pay it before the Round 4 fixtures: a team that owes money when fixtures are made is left out of them. ') !== false
     && strpos($m2, 'Block Party owes ' . RSL_Payments::money(2 * $fee) . '. Anyone on the team can pay on the team page.') !== false && strpos($m2, 'left out') === false
     && strpos($m3, ' owes ') === false, $m1 . ' || ' . $m2);
 $c = RSL_Fixture_Mail::sample_context('fx_owing', 'player');
@@ -694,8 +701,8 @@ $c['money']['balance'] = -10;
 $o1 = RSL_Fixture_Mail::compose('fx_owing', $c)['body'];
 $c['money']['next'] = null;
 $o2 = RSL_Fixture_Mail::compose('fx_owing', $c)['body'];
-$check('owing: within the limit now (never "has paid"); no more regular rounds', strpos($o1, 'Its balance is within the limit now, so it\'s in line for the next draw: the Round 4 fixtures') !== false
-    && stripos($o1, 'paid') === false && strpos($o2, 'It owes $10 now. There are no more regular rounds this season.') !== false, $o1 . ' || ' . $o2);
+$check('owing: a small debt is still a debt to the player (never a limit); no more regular rounds', strpos($o1, 'It owes $10 now. To be in the next draw, pay it before the Round 4 fixtures') !== false
+    && stripos($o1, 'limit') === false && stripos($o1, 'tolerance') === false && strpos($o2, 'It owes $10 now. There are no more regular rounds this season.') !== false, $o1 . ' || ' . $o2);
 $c = RSL_Fixture_Mail::sample_context('fx_game', 'captain');
 $c['cutoff']['until'] = current_time('timestamp') - 60;
 $cp = RSL_Fixture_Mail::compose('fx_game', $c)['body'];
@@ -707,7 +714,7 @@ $c = RSL_Fixture_Mail::sample_context('fx_owing', 'player');
 $c['money']['balance'] = 0;
 $o3 = RSL_Fixture_Mail::compose('fx_owing', $c)['body'];
 $check('left out for owing, owing nothing now: no line on how to pay', strpos($o3, 'pay the league directly') === false && strpos($o3, 'can pay on the team page') === false
-    && strpos($o3, 'within the limit now') !== false, $o3);
+    && strpos($o3, 'It owes nothing now, so it\'s in line for the next draw') !== false, $o3);
 $c = RSL_Fixture_Mail::sample_context('cm_game_off', 'one');
 $g_off = RSL_Fixture_Mail::compose('cm_game_off', $c)['body'];
 $c['started'] = true;

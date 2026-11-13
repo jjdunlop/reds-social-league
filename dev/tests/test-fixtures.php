@@ -374,7 +374,7 @@ $check('the live feed says when every game has a result (so polling stops)', $li
     && RSL_Public_Fixtures::live_scores($n3)['all_done'] === true);
 
 // "Can't make it" on the team page: free before the cut-off, and after it the captain is told what it costs.
-$cut_off = function ($hours) { return function () use ($hours) { return array('game_fee' => 75, 'free_cancel_hours' => $hours, 'max_owing' => 75); }; };
+$cut_off = function ($hours) { return function () use ($hours) { return array('game_fee' => 75, 'free_cancel_hours' => $hours, 'tolerance' => 75); }; };
 wp_set_current_user($person);
 $early = $cut_off(0);
 add_filter('pre_option_' . RSL_Payments::SETTINGS_OPTION, $early);

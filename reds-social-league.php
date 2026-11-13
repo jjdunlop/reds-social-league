@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Reds Social League
  * Description: MURVC's social volleyball league: player registration and social rego, captain team applications, invites and rosters, courts and game nights, fixtures, results, ratings and ladders.
- * Version: 0.25.0
+ * Version: 0.26.0
  * Author: MURVC
  * Requires at least: 6.0
  * Requires PHP: 7.4
@@ -13,7 +13,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('RSL_VERSION', '0.25.0');
+define('RSL_VERSION', '0.26.0');
 define('RSL_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('RSL_PLUGIN_URL', plugin_dir_url(__FILE__));
 
@@ -52,6 +52,7 @@ require_once RSL_PLUGIN_DIR . 'includes/class-rsl-admin-payments.php';
 require_once RSL_PLUGIN_DIR . 'includes/class-rsl-admin-free-agents.php';
 require_once RSL_PLUGIN_DIR . 'includes/class-rsl-admin-emails.php';
 require_once RSL_PLUGIN_DIR . 'includes/class-rsl-table-sort.php';
+require_once RSL_PLUGIN_DIR . 'includes/class-rsl-promo.php';
 
 register_activation_hook(__FILE__, 'rsl_activate');
 
@@ -120,6 +121,8 @@ function rsl_init() {
     RSL_Fixture_Mail::register_hooks();
     // Sortable tables (0.25.0): the script for the Social League admin screens (the hook only runs in wp-admin).
     RSL_Table_Sort::register_hooks();
+    // The early team credit (0.26.0): flags a team when it meets the season's promo, credits it after its games.
+    RSL_Promo::register_hooks();
     RSL_Free_Agents::init();
     new RSL_Public();
     new RSL_Public_Fixtures();

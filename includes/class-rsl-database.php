@@ -12,7 +12,7 @@ if (!defined('ABSPATH')) {
 class RSL_Database {
 
     /** Bump when the schema changes; maybe_upgrade() re-runs install(). */
-    const SCHEMA_VERSION = '15';
+    const SCHEMA_VERSION = '16';
     const SCHEMA_OPTION = 'rsl_schema_version';
     const UPGRADE_LOCK = 'rsl_upgrade_lock';
 
@@ -75,6 +75,8 @@ class RSL_Database {
             rolled_from bigint(20) unsigned DEFAULT NULL,
             avatar_seed varchar(32) NOT NULL DEFAULT '',
             avatar_stage tinyint(3) unsigned NOT NULL DEFAULT 1,
+            promo_amount decimal(10,2) DEFAULT NULL,
+            promo_at datetime DEFAULT NULL,
             PRIMARY KEY  (id),
             UNIQUE KEY season_slug (season, slug),
             KEY season (season),

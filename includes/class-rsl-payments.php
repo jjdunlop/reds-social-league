@@ -19,8 +19,10 @@
  *   of a game pays: pulling out of a game the other team had already left
  *   costs nothing. A game that's played after all is charged to both teams
  *   as normal.
- * - A team owing more than max_owing isn't fixtured (one forgotten week is
- *   fine; two isn't).
+ * - A team that owes isn't fixtured (0.26.0, club decision 13 Nov 2026).
+ *   That is all a player is ever told. Behind it the draw lets a team
+ *   through while it owes no more than the tolerance (a small amount left
+ *   over), which only the Team Balances screen shows.
  * - Top-ups: any team member pays any amount through WooCommerce (a
  *   placeholder product whose price is set from the amount); each paid
  *   order item is recorded once (UNIQUE order_item_id). A refund or a
@@ -39,6 +41,8 @@ class RSL_Payments {
     const SETTINGS_OPTION = 'rsl_payment_settings';
     const PRODUCT_OPTION = 'rsl_topup_product_id';
     const CART_KEY = 'rsl_team_topup';
+    /** The most a team can owe and still be fixtured, unless Team Balances says otherwise. Never shown to players. */
+    const TOLERANCE = 20.0;
 
     public function __construct() {
         add_action('template_redirect', array($this, 'maybe_start_topup'));
@@ -57,8 +61,10 @@ class RSL_Payments {
     // ------------------------------------------------------------------
 
     /**
-     * game_fee, free_cancel_hours, max_owing (dollars / hours), and
+     * game_fee, free_cancel_hours, tolerance (dollars / hours), and
      * contact_emails: who hears about "can't make it"s ('' = the site admin).
+     * tolerance replaced max_owing in 0.26.0: the old limit (a game fee) is
+     * not carried over, so a site starts on TOLERANCE.
      */
     public static function settings() {
         $s = get_option(self::SETTINGS_OPTION, array());
@@ -66,7 +72,7 @@ class RSL_Payments {
         return array(
             'game_fee' => isset($s['game_fee']) ? (float) $s['game_fee'] : 75.0,
             'free_cancel_hours' => isset($s['free_cancel_hours']) ? intval($s['free_cancel_hours']) : 48,
-            'max_owing' => isset($s['max_owing']) ? (float) $s['max_owing'] : 75.0,
+            'tolerance' => isset($s['tolerance']) ? (float) $s['tolerance'] : self::TOLERANCE,
             'contact_emails' => isset($s['contact_emails']) ? (string) $s['contact_emails'] : '',
         );
     }
@@ -78,7 +84,7 @@ class RSL_Payments {
         update_option(self::SETTINGS_OPTION, array(
             'game_fee' => round(max(0, (float) $args['game_fee']), 2),
             'free_cancel_hours' => max(0, min(336, intval($args['free_cancel_hours']))),
-            'max_owing' => round(max(0, (float) $args['max_owing']), 2),
+            'tolerance' => round(max(0, (float) $args['tolerance']), 2),
             'contact_emails' => implode(', ', array_unique($emails)),
         ), true);
         return self::settings();
@@ -148,9 +154,13 @@ class RSL_Payments {
         return $out;
     }
 
-    /** Owing more than the limit: the fixtures leave this team out until it pays. */
+    /**
+     * Left out of the fixtures until it pays: the team owes more than the
+     * tolerance. Players are told the simpler rule (a team that owes isn't
+     * fixtured), so no page or email of theirs ever names the tolerance.
+     */
     public static function blocked($team_id) {
-        return self::owing($team_id) > self::settings()['max_owing'] + 0.001;
+        return self::owing($team_id) > self::settings()['tolerance'] + 0.001;
     }
 
     /** A team's ledger, newest first, with payer / night details. */
@@ -205,6 +215,25 @@ class RSL_Payments {
     /** A payment that didn't come through the online checkout (e.g. recorded by a script or import). */
     public static function record_payment($team_id, $amount, $user_id, $note = 'Paid') {
         return self::add($team_id, 'topup', round((float) $amount, 2), array('user_id' => $user_id ?: null, 'note' => self::note_fit($note)));
+    }
+
+    /**
+     * The early team credit (RSL_Promo, 0.26.0): one promo row a team, ever. Its charge key
+     * (promo:<team id>) is UNIQUE, so a second call writes nothing. Returns the row's id, 0 when
+     * the team already has its credit, or WP_Error.
+     */
+    public static function promo_credit($team_id, $amount, $note, $by = 0) {
+        global $wpdb;
+        $amount = round((float) $amount, 2);
+        if ($amount < 0.01) {
+            return new WP_Error('rsl_money', 'The credit needs an amount.');
+        }
+        // Two requests at once: the second insert meets the UNIQUE key. That is the guard working, not an error to log.
+        $was = $wpdb->suppress_errors(true);
+        $id = self::add($team_id, 'promo', $amount, array('note' => self::note_fit($note), 'created_by' => $by ?: null,
+            'charge_key' => RSL_Promo::KEY_PREFIX . intval($team_id)));
+        $wpdb->suppress_errors($was);
+        return $id;
     }
 
     /** An admin's credit (positive) or charge (negative), with a note. */
@@ -812,6 +841,8 @@ class RSL_Payments {
                 return 'Refund' . ($full && $row->payer ? ' to ' . $row->payer : ($own ? ' to you' : ''));
             case 'carry':
                 return $row->note; // "Carried from <team> (<season>)" — nothing personal
+            case 'promo':
+                return $row->note !== '' ? $row->note : 'Early team credit'; // nothing personal: every player may read it
             default:
                 if (!$full) {
                     return 'Adjustment by the league';
@@ -879,9 +910,9 @@ class RSL_Payments {
                 <p class="rsl-hint">Each game is <?php echo esc_html(self::money($s['game_fee'])); ?> (incl. GST), charged when that week's fixtures come out (Mondays) — so pay before then. Anyone on the team can pay any amount.</p>
             </div>
             <?php if ($blocked): ?>
-                <p class="rsl-money-warn">Your team won't be fixtured until it owes <?php echo esc_html(self::money($s['max_owing'])); ?> or less.</p>
+                <p class="rsl-money-warn">Your team isn't fixtured while it owes money. Pay <?php echo esc_html(self::money($owing)); ?> to be in the next fixtures.</p>
             <?php elseif ($owing > 0): ?>
-                <p class="rsl-money-note">Pay before Monday: a team owing more than <?php echo esc_html(self::money($s['max_owing'])); ?> isn't fixtured.</p>
+                <p class="rsl-money-note">Pay <?php echo esc_html(self::money($owing)); ?> before Monday: a team that owes money isn't fixtured.</p>
             <?php elseif ($balance >= $s['game_fee']): ?>
                 <p class="rsl-money-note is-good">That covers your next <?php echo intval(floor($balance / $s['game_fee'])); ?> game<?php echo floor($balance / $s['game_fee']) == 1 ? '' : 's'; ?>.</p>
             <?php endif; ?>

@@ -196,9 +196,9 @@ $sim_sets = function ($home, $away) use ($true) {
     return rsl_dev_play_game($true[$home] - $true[$away], array('rallies' => mt_rand(95, 125)));
 };
 // Team payments: most teams pay for the season up front, every third team
-// pays week by week. One weekly team stops paying after round 2 (so it
-// owes more than $75 and drops out of the fixtures), another after round 4
-// (owes one game: a warning, still fixtured).
+// pays week by week. One weekly team stops paying after round 2 and another
+// after round 4: a team that owes isn't fixtured (0.26.0), so each drops out
+// of the draws after it stops.
 $fee = RSL_Payments::settings()['game_fee'];
 $team_pos = array_flip($team_ids);
 $payer = function ($team_id, $k) {
