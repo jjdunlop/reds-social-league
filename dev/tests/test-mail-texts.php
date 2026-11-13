@@ -286,7 +286,7 @@ $check('an email that no longer exists', $n['type'] === 'error' && $n['message']
 // Lines.
 $to = $post($admin, array('do' => 'save_line', 'key' => 'money_owing', 'text' => '{team} owes {owing}. Pay soon. {pay_how}'));
 $n = $notice();
-$check('a line saved through the screen', RSL_Mail_Texts::line_customised('money_owing') && $n['message'] === 'The line “Owes money” is saved.' && $to === $base . '#line-money_owing');
+$check('a line saved through the screen', RSL_Mail_Texts::line_customised('money_owing') && $n['message'] === 'The line “Owes money, no draw to come” is saved.' && $to === $base . '#line-money_owing');
 $post($admin, array('do' => 'save_line', 'key' => 'money_owing', 'text' => '{team} owes {owing}. {rego_line}'));
 $d = $draft();
 $check('a refused line keeps its text and sentence', is_array($d) && $d['kind'] === 'line' && $d['text'] === '{team} owes {owing}. {rego_line}'
