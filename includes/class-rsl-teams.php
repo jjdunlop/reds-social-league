@@ -366,7 +366,7 @@ class RSL_Teams {
         if ($what === 'approved') {
             $invited = intval($invited);
             $subject = 'Your team ' . $team->name . ' is approved';
-            $body = "Hi {$captain->display_name},\n\n{$team->name} is approved for the " . RSL_Seasons::label($team->season) . " Reds Social League."
+            $body = 'Hi ' . RSL_Free_Agents::greeting_name($captain->ID, $captain->display_name) . ",\n\n{$team->name} is approved for the " . RSL_Seasons::label($team->season) . " Reds Social League."
                 . ($invited > 0 ? ' ' . self::invited_words($invited) : '') . "\n\n"
                 // Last season's players already have their invites (0.21.0): the link is for anyone else.
                 . ($invited > 0 ? "Invite anyone else with this link:\n" : "Invite your players with this link:\n") . RSL_Portal::invite_url($team) . "\n\n"
@@ -375,7 +375,7 @@ class RSL_Teams {
         } else {
             $subject = 'Your team application for ' . $team->name;
             $listed = RSL_Free_Agents::is_open(RSL_Free_Agents::get($captain->ID, $team->season));
-            $body = "Hi {$captain->display_name},\n\nYour application for {$team->name} wasn't approved"
+            $body = 'Hi ' . RSL_Free_Agents::greeting_name($captain->ID, $captain->display_name) . ",\n\nYour application for {$team->name} wasn't approved"
                 . ($team->decision_note !== '' ? ":\n\n" . $team->decision_note . "\n" : ".\n")
                 . ($listed ? "\nYou're back on the free agent list, so we'll still find you a team if you don't join one yourself.\n" : '')
                 . "\nYou can apply again or join another team from your league page:\n$portal\n";
@@ -508,7 +508,7 @@ class RSL_Teams {
         $id = (int) $wpdb->insert_id;
         if ($user_id && !self::is_member($team->id, $user_id)) {
             RSL_Mail::send_now($user->user_email, 'You\'re invited to join ' . $team->name,
-                "Hi {$user->display_name},\n\nYou've been invited to join {$team->name} in the Reds Social League.\n\nAccept or decline on your league page:\n" . RSL_Portal::url() . "\n");
+                'Hi ' . RSL_Free_Agents::greeting_name($user->ID, $user->display_name) . ",\n\nYou've been invited to join {$team->name} in the Reds Social League.\n\nAccept or decline on your league page:\n" . RSL_Portal::url() . "\n");
         }
         return $id;
     }
@@ -801,7 +801,7 @@ class RSL_Teams {
             $invite_id = (int) $wpdb->insert_id;
             $count++;
             RSL_Mail::queue($uid, $subject,
-                'Hi ' . RSL_Free_Agents::first_name($uid) . ",\n\n"
+                'Hi ' . RSL_Free_Agents::greeting_name($uid) . ",\n\n"
                 . "Your captain has entered {$team->name} again for $season_words.\n\n"
                 . "You join the team for that season when you accept the invite. If you're not playing, decline it so your captain can find someone else.\n\n"
                 . "Accept or decline on your league page:\n" . RSL_Portal::url() . "\n",

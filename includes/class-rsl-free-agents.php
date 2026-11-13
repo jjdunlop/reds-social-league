@@ -569,6 +569,52 @@ class RSL_Free_Agents {
     // ------------------------------------------------------------------
 
     /**
+     * What a person asked to be called (0.26.1, club decision 13 Nov 2026):
+     * the club profile's preferred_name when it is a plain name (letters,
+     * spaces, apostrophes, hyphens and dots, at most 30 characters), without
+     * their last name when they typed that too. '' with none, or with
+     * anything else in the field (an address, a number, brackets), so that
+     * is never printed.
+     */
+    public static function preferred_name($user_id) {
+        $user_id = intval($user_id);
+        if ($user_id <= 0) {
+            return '';
+        }
+        $preferred = trim((string) preg_replace('/\s+/u', ' ', wp_specialchars_decode((string) get_user_meta($user_id, 'preferred_name', true), ENT_QUOTES)));
+        if ($preferred === '' || preg_match('/^\p{L}[\p{L}\p{M}\x{2019}\' .\-]{0,29}\z/u', $preferred) !== 1) {
+            return '';
+        }
+        $last = trim((string) get_user_meta($user_id, 'last_name', true));
+        $tail = ' ' . mb_strtolower($last, 'UTF-8');
+        if ($last !== '' && substr(' ' . mb_strtolower($preferred, 'UTF-8'), -strlen($tail)) === $tail) {
+            // Take the last name's words off the end (one for each word of it).
+            $given = $preferred;
+            for ($i = substr_count($last, ' ') + 1; $i > 0 && $given !== ''; $i--) {
+                $given = trim((string) preg_replace('/(?:^|\s+)\S+\z/u', '', $given));
+            }
+            if ($given !== '') {
+                return $given;
+            }
+        }
+        return $preferred;
+    }
+
+    /**
+     * The name an email greets someone by (0.26.1): their preferred name
+     * when their account has one, else $otherwise when given (the emails
+     * that greet by the whole name), else first_name(). Greetings only: what
+     * a captain or a teammate sees of a person stays first_name().
+     */
+    public static function greeting_name($user_id, $otherwise = null) {
+        $preferred = self::preferred_name($user_id);
+        if ($preferred !== '') {
+            return $preferred;
+        }
+        return $otherwise !== null ? (string) $otherwise : self::first_name($user_id);
+    }
+
+    /**
      * First name only: the first word of the first_name field (people type
      * their whole name there), else the first word of the display name —
      * unless that's really their login (WordPress's default) or email.

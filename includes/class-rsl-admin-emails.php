@@ -187,7 +187,7 @@ class RSL_Admin_Emails {
             return array('type' => 'error', 'message' => 'Your account has no email address, so there is nowhere to send the test.');
         }
         $shapes = RSL_Mail_Texts::shapes($key);
-        $first = RSL_Free_Agents::first_name($me->ID);
+        $first = RSL_Free_Agents::greeting_name($me->ID);
         $sent = 0;
         $error = '';
         foreach ($shapes as $shape => $label) {

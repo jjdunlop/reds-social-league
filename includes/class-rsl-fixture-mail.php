@@ -1502,7 +1502,7 @@ class RSL_Fixture_Mail {
         $current = RSL_Seasons::current();
         $league = RSL_Portal::url();
         $c = array(
-            'first_name' => RSL_Free_Agents::first_name($uid),
+            'first_name' => RSL_Free_Agents::greeting_name($uid), // the greeting (0.26.1: the preferred name when they have one)
             'captain' => $captain,
             'opted_out' => $flags['opted_out'],
             'had_earlier' => $flags['had_earlier'],
@@ -1893,7 +1893,7 @@ class RSL_Fixture_Mail {
                 continue;
             }
             $mail = self::compose_jobs(array(
-                'first_name' => RSL_Free_Agents::first_name($uid), 'round' => isset($labels[$id]) ? $labels[$id] : $state['label'],
+                'first_name' => RSL_Free_Agents::greeting_name($uid), 'round' => isset($labels[$id]) ? $labels[$id] : $state['label'],
                 'date' => $night->night_date, 'season' => $night->season, 'page' => RSL_Ref_Page::url($night), 'league' => RSL_Portal::url(),
                 'ref_rate' => $s['ref_rate'], 'supervisor_rate' => $s['supervisor_rate'], 'max_games' => $s['max_games'],
                 'open_count' => $open, 'venues' => $venues, 'sup_venues' => $sup,

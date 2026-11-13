@@ -309,7 +309,7 @@ class RSL_Mail {
      * below it (the ONE home of the league's greeting and sign-off). Returns as queue().
      */
     public static function letter($user_id, $subject, $text, $dedupe, $priority = self::PRIORITY_NORMAL) {
-        return self::queue($user_id, $subject, self::letter_text(RSL_Free_Agents::first_name($user_id), $text), $dedupe, $priority);
+        return self::queue($user_id, $subject, self::letter_text(RSL_Free_Agents::greeting_name($user_id), $text), $dedupe, $priority);
     }
 
     /** A letter's whole text for a first name (pure). */
