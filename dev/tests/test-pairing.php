@@ -25,6 +25,11 @@ $check = function ($label, $ok, $detail = '') use (&$fails, $hold) {
 $season = '2092-pre';
 $season_past = '2091-post'; // a season with nights gone, for the called-off night
 $saved_current = get_option(RSL_Seasons::CURRENT_OPTION, '__unset__');
+// 0.26.0: a team that owes isn't fixtured, and these teams never pay their game fees. This file
+// tests the draw, not who is left out for owing (test-payments.php does), so for its run the
+// tolerance is high enough that no team is left out for money. Put back in the cleanup.
+$saved_payments = get_option(RSL_Payments::SETTINGS_OPTION, '__unset__');
+RSL_Payments::save_settings(array('tolerance' => 100000));
 $parked = array();
 $admin = 0;
 
@@ -1112,6 +1117,7 @@ RSL_Ratings::forget_start($season);
 RSL_Ratings::forget_start($season_past);
 rsl_dev_delete_users(array($admin)); // the admin notice too
 if ($saved_current === '__unset__') { delete_option(RSL_Seasons::CURRENT_OPTION); } else { update_option(RSL_Seasons::CURRENT_OPTION, $saved_current); }
+if ($saved_payments === '__unset__') { delete_option(RSL_Payments::SETTINGS_OPTION); } else { update_option(RSL_Payments::SETTINGS_OPTION, $saved_payments); }
 rsl_dev_release_mail($hold);
 }
 echo $fails ? "$fails FAILED\n" : "ALL PASSED\n";
