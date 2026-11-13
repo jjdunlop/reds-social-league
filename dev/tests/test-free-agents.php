@@ -112,22 +112,22 @@ $check('experienced players default to Either', RSL_Free_Agents::get($vvl, $seas
 $check('bands: beginner 1 … VVL 4', RSL_Free_Agents::band(RSL_Players::get($beg)) == 1.0 && RSL_Free_Agents::band(RSL_Players::get($vvl)) == 4.0);
 // 0.26.1: emails greet by the preferred name; what a captain or a teammate sees stays the first name.
 $pref = $mk('prefname');
-update_user_meta($pref, 'first_name', 'Agazio');
+update_user_meta($pref, 'first_name', 'Maximilian');
 update_user_meta($pref, 'last_name', 'Testsur');
-$check('no preferred name: the greeting is the first name', RSL_Free_Agents::preferred_name($pref) === '' && RSL_Free_Agents::greeting_name($pref) === 'Agazio'
-    && RSL_Free_Agents::greeting_name($pref, 'Agazio Testsur') === 'Agazio Testsur');
-update_user_meta($pref, 'preferred_name', '  Gus ');
-$check('a preferred name is the greeting, also in the emails that greet by the whole name', RSL_Free_Agents::greeting_name($pref) === 'Gus'
-    && RSL_Free_Agents::greeting_name($pref, 'Agazio Testsur') === 'Gus' && strpos(RSL_Mail::letter_text(RSL_Free_Agents::greeting_name($pref), 'Body.'), "Hi Gus,\n\nBody.") === 0);
-$check('...and what a captain sees of them is still their first name', RSL_Free_Agents::first_name($pref) === 'Agazio');
-update_user_meta($pref, 'preferred_name', 'Gus Testsur');
-$check('a preferred name typed with the last name greets without it', RSL_Free_Agents::greeting_name($pref) === 'Gus');
+$check('no preferred name: the greeting is the first name', RSL_Free_Agents::preferred_name($pref) === '' && RSL_Free_Agents::greeting_name($pref) === 'Maximilian'
+    && RSL_Free_Agents::greeting_name($pref, 'Maximilian Testsur') === 'Maximilian Testsur');
+update_user_meta($pref, 'preferred_name', '  Max ');
+$check('a preferred name is the greeting, also in the emails that greet by the whole name', RSL_Free_Agents::greeting_name($pref) === 'Max'
+    && RSL_Free_Agents::greeting_name($pref, 'Maximilian Testsur') === 'Max' && strpos(RSL_Mail::letter_text(RSL_Free_Agents::greeting_name($pref), 'Body.'), "Hi Max,\n\nBody.") === 0);
+$check('...and what a captain sees of them is still their first name', RSL_Free_Agents::first_name($pref) === 'Maximilian');
+update_user_meta($pref, 'preferred_name', 'Max Testsur');
+$check('a preferred name typed with the last name greets without it', RSL_Free_Agents::greeting_name($pref) === 'Max');
 update_user_meta($pref, 'preferred_name', 'Mary Jane');
 $check('two given names are both kept', RSL_Free_Agents::greeting_name($pref) === 'Mary Jane');
 $not_names = array();
-foreach (array('gus@example.test', 'Gus (G)', '<b>Gus</b>', '12345', 'https://example.test', str_repeat('Longname ', 5)) as $junk) {
+foreach (array('max@example.test', 'Max (G)', '<b>Max</b>', '12345', 'https://example.test', str_repeat('Longname ', 5)) as $junk) {
     update_user_meta($pref, 'preferred_name', $junk);
-    if (RSL_Free_Agents::preferred_name($pref) !== '' || RSL_Free_Agents::greeting_name($pref) !== 'Agazio') { $not_names[] = $junk; }
+    if (RSL_Free_Agents::preferred_name($pref) !== '' || RSL_Free_Agents::greeting_name($pref) !== 'Maximilian') { $not_names[] = $junk; }
 }
 $check('a preferred name that isn\'t a plain name is never used', !$not_names, implode(' | ', $not_names));
 $check('no account has no preferred name', RSL_Free_Agents::preferred_name(0) === '');

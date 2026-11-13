@@ -9,7 +9,7 @@ finals (see `CLAUDE.md`).
 ## Greetings by preferred name (0.26.1)
 
 Club decision, 13 Nov 2026. A league email greets a person by their
-preferred name when their club account has one ("Hi Gus,"), else by their
+preferred name when their club account has one ("Hi Max,"), else by their
 first name as before. A preferred name that isn't a plain name (an address,
 a number, brackets) is ignored. Only greetings change: the name a captain
 or a teammate sees for a person is still their first name.
