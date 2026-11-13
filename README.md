@@ -6,6 +6,14 @@ nights, automatic fixtures, results, ratings and ladders, referees and a
 live scoreboard, and team balances. Still to come: the sub list and
 finals (see `CLAUDE.md`).
 
+## Greetings by preferred name (0.26.1)
+
+Club decision, 13 Nov 2026. A league email greets a person by their
+preferred name when their club account has one ("Hi Gus,"), else by their
+first name as before. A preferred name that isn't a plain name (an address,
+a number, brackets) is ignored. Only greetings change: the name a captain
+or a teammate sees for a person is still their first name.
+
 ## No debt, and the early team credit (0.26.0)
 
 Club decisions, 13 Nov 2026.
