@@ -362,7 +362,7 @@ wp_set_current_user($caps[0]);
 $check('the captain sees the note', strpos(RSL_Payments::team_card(RSL_Teams::get($T(0))), 'Kit refund for a player') !== false);
 RSL_Payments::adjust($T(3), -200, 'Test owing', $admin);
 wp_set_current_user($caps[3]);
-$check('a team owing too much is told it won\'t be fixtured', strpos(RSL_Payments::team_card(RSL_Teams::get($T(3))), 'won\'t be fixtured') !== false);
+$check('a team owing too much is told it isn\'t fixtured while it owes, and what to pay', strpos(RSL_Payments::team_card(RSL_Teams::get($T(3))), 'Your team isn\'t fixtured while it owes money. Pay ' . RSL_Payments::money(RSL_Payments::owing($T(3))) . ' to be in the next fixtures.') !== false);
 
 // --- "My share of the season": a fair part of what's still needed, less what you've put in ---------------
 $fs = RSL_Payments::fair_shares(600, array_fill_keys(range(1, 8), 0));

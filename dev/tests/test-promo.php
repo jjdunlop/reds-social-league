@@ -286,7 +286,7 @@ $one = RSL_Promo::form_lines(array($season => 'x'));
 $two = RSL_Promo::form_lines(array($season => 'x', $other => 'y', '2087-mid2' => 'z'));
 $check('the team form: one line for an open promo, the season named only when the form offers more than one',
     $one === array('Early team credit: enter your team and have 3 players on it by ' . $date_words . '. $50 goes on your team balance once the team has played 2 games.')
-    && count($two) === 2 && strpos($two[0], 'Early team credit for the 2087 Pre-season: ') === 0
+    && count($two) === 2 && strpos($two[0], 'Early team credit for the ' . RSL_Seasons::label($season) . ': ') === 0
     && $two[1] === 'Early team credit for the ' . RSL_Seasons::label($other) . ': enter your team and have 1 player on it by ' . $date_words . '. $30 goes on your team balance.', implode(' | ', $two));
 $form = RSL_Portal::team_fields(array(), array($season => RSL_Seasons::label($season)), false);
 $check('the form prints it', strpos($form, '<p class="rsl-hint rsl-promo">Early team credit: enter your team and have 3 players on it by') !== false);
@@ -307,7 +307,7 @@ $check('...or press Apply', $notice($plain)['type'] === 'error');
 $nonce = $nonce_for($admin);
 $back = RSL_Admin_Payments::process(array('rsl_nonce' => $nonce, 'do' => 'promo_save', 'promo_season' => $season, 'promo_on' => '1', 'promo_by' => $by, 'promo_amount' => '60', 'promo_players' => '4', 'promo_games' => '3'));
 $n_ok = $notice($admin);
-$check('an admin saves it from the screen, and comes back to the box', $n_ok['type'] === 'success' && strpos($n_ok['message'], 'Saved. The early team credit is on for the 2087 Pre-season.') === 0
+$check('an admin saves it from the screen, and comes back to the box', $n_ok['type'] === 'success' && strpos($n_ok['message'], 'Saved. The early team credit is on for the ' . RSL_Seasons::label($season) . '.') === 0
     && RSL_Promo::settings($season) === array('on' => true, 'by' => $by, 'amount' => 60.0, 'players' => 4, 'games' => 3)
     && strpos($back, 'promo_season=' . $season) !== false && substr($back, -10) === '#rsl-promo');
 RSL_Admin_Payments::process(array('rsl_nonce' => $nonce, 'do' => 'promo_save', 'promo_season' => $season, 'promo_on' => '1', 'promo_by' => 'tomorrow', 'promo_amount' => '60', 'promo_players' => '4', 'promo_games' => '3'));
