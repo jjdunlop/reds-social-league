@@ -6,6 +6,54 @@ nights, automatic fixtures, results, ratings and ladders, referees and a
 live scoreboard, and team balances. Still to come: the sub list and
 finals (see `CLAUDE.md`).
 
+## No debt, and the early team credit (0.26.0)
+
+Club decisions, 13 Nov 2026.
+
+**A team that owes isn't fixtured.** That is the whole rule as a player
+reads it: on the team page, the league page and in the fixtures emails, a
+team that owes money is told to pay it before the next fixtures are made,
+and a team left out is told it was left out because it owed. No page or
+email of theirs names an amount it may owe.
+
+Behind that the draw has a **tolerance**: a team is left out only when it
+owes more than the tolerance ($20 unless changed in the Rules on Social
+League → Team Balances; 0 means any debt at all). It is there for a small
+amount left over, and only the Team Balances screen shows it. The old rule
+(fixtured while owing up to one game fee) is gone, and a limit saved before
+0.26.0 is not carried over.
+
+What this means for a team that pays week by week: a game's fee goes on
+the balance when its fixtures come out, so the team has until the next
+fixtures are made to pay it.
+
+**The early team credit** is a promo a season can run, in two steps:
+
+1. **Flagged.** A team that registers by the season's date and has enough
+   players on it by that date is flagged for the credit. Nobody has to have
+   paid anything by then. Players who join after the date don't count.
+2. **Credited.** Once a flagged team has played its games (3 unless
+   changed), the amount it was flagged for goes on its team balance. A
+   forfeit is no game played. A team that leaves before then gets nothing.
+
+A team is flagged once and credited once, whatever asks. A flag stays when
+a player leaves, when the numbers change or when the promo is switched off,
+and keeps the amount the team was flagged for.
+
+On **Social League → Team Balances → Early team credit**, per season: a
+tick to switch it on, the date, the players needed, the credit and the
+games to play; a table of where each of the season's teams stands; and
+**Apply to teams already registered**, which flags every team that already
+meets it and credits any flagged team that has played its games. Teams that
+meet it later are flagged by themselves (when a player joins or the team is
+approved), and credited by themselves when a result is saved.
+
+Players see it on the team form ("enter your team and have 6 players on it
+by 24 December. $75 goes on your team balance once the team has played 3
+games."), on a waiting application, on the team page (how many players so
+far, then what the team is waiting for) and in the balance's history once
+credited. No email is sent about it.
+
 ## Sortable tables (0.25.0)
 
 Every list table on a Social League admin screen sorts when you click a
@@ -1873,10 +1921,12 @@ changed for people:
   The charges follow the published fixture: unpublish and they come off;
   add or remove a game and they follow. Teams are encouraged to pay before
   Monday.
-- **Not fixtured when owing more than $75** (setting): one forgotten week
-  is fine, two isn't. The fixtures engine leaves the team out ("Owes $150
-  — not fixtured until paid"), records it so it counts like a week off
-  (no bye points), and the team page says so.
+- **Not fixtured while it owes** (0.26.0; before it, while owing more than
+  one game fee): a team is told that a team that owes isn't fixtured, and
+  the draw leaves out a team owing more than the tolerance ($20 unless
+  changed). The fixtures engine leaves the team out ("Owes $150 — not
+  fixtured until paid"), records it so it counts like a week off (no bye
+  points), and the team page says so.
 - **"Can't make it"** after fixtures are out: before the cut-off (48 hours
   before the night by default) neither team in that game pays; after it
   the withdrawing team pays both fees ($150) and the opponent pays nothing.
@@ -1891,8 +1941,8 @@ changed for people:
   `order_item_id`). The captain sees who has paid what.
 - **Admin, Social League → Team Balances:** every team's balance (owed /
   credit totals), each team's history, credits and charges with a note
-  (cash, refunds, corrections), and the rules (fee, cut-off, owing limit,
-  top-up product).
+  (cash, refunds, corrections), the rules (fee, cut-off, tolerance, top-up
+  product) and the early team credit (0.26.0).
 - Team balance is private to the team's players and admins.
 
 ## Referees, court supervisors and the live scoreboard (0.10.0)
