@@ -54,6 +54,15 @@ games."), on a waiting application, on the team page (how many players so
 far, then what the team is waiting for) and in the balance's history once
 credited. No email is sent about it.
 
+Known limit: a player who leaves a team and joins it again counts from the
+day they came back. So press **Apply to teams already registered** straight
+after switching the promo on: a team that already has its players is
+flagged there and then, and a flag never depends on the roster again.
+
+Wording saved on Social League → Emails for the owing email and lines
+before 0.26.0 was written for the old limit, so the upgrade drops it once
+and the built-in text is used (it can be changed again there).
+
 ## Sortable tables (0.25.0)
 
 Every list table on a Social League admin screen sorts when you click a

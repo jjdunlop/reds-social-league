@@ -399,6 +399,23 @@ $check('the Emails screen\'s stylesheet has no apostrophe (a single-quoted PHP s
 $menu_src = (string) file_get_contents(RSL_PLUGIN_DIR . 'includes/class-rsl-admin-emails.php');
 $check('the menu: Social League > Emails at admin_menu 28 (after Team Balances, before League admins), capability RSL_Access::CAP',
     strpos($menu_src, "add_submenu_page(RSL_Admin::PAGE, 'Emails', 'Emails', RSL_Access::CAP, self::PAGE") !== false && strpos($menu_src, "add_action('admin_menu', array(\$this, 'menu'), 28)") !== false);
+// 0.26.0: wording saved for the old owing limit is never used, and the upgrade drops it once.
+update_option(RSL_Mail_Texts::TEXT_OPTION, array(
+    'emails' => array('fx_owing' => array('subject' => '', 'body' => "{team} owed more than {max_owing}.\n\n{owing_line}"), 'fx_game' => array('subject' => 'Kept: {round}', 'body' => '')),
+    'lines' => array('money_over' => '{team} owes {owing}, so pay at least {pay_needed}. {pay_how}', 'owing_paid' => 'It is within the limit now.', 'pay_online' => 'Pay on the team page, kept.'),
+), false);
+$check('saved wording holding a value 0.26.0 removed is not used: the built-in text is',
+    RSL_Mail_Texts::wording('fx_owing')['body'] === RSL_Mail_Texts::emails()['fx_owing']['body'] && RSL_Mail_Texts::line_text('money_over') === RSL_Mail_Texts::lines()['money_over']['text']
+    && RSL_Mail_Texts::stale('a {pay_needed} b') && !RSL_Mail_Texts::stale('{team} owes {owing}') && RSL_Mail_Texts::wording('fx_game')['subject'] === 'Kept: {round}');
+$sample_owing = RSL_Mail_Texts::sample('fx_owing', 'player', 'Alex');
+$check('...so no owing email can print a brace or the old limit', strpos($sample_owing['body'], '{') === false && stripos($sample_owing['body'], 'max_owing') === false);
+$dropped = RSL_Mail_Texts::forget_owing_wording();
+$left = get_option(RSL_Mail_Texts::TEXT_OPTION, array());
+$check('the upgrade drops the wording saved for the owing email and lines, and keeps every other saved text', $dropped === 3 && !isset($left['emails']['fx_owing'])
+    && !isset($left['lines']['money_over']) && !isset($left['lines']['owing_paid']) && $left['emails']['fx_game']['subject'] === 'Kept: {round}'
+    && $left['lines']['pay_online'] === 'Pay on the team page, kept.' && RSL_Mail_Texts::forget_owing_wording() === 0);
+$check('...and it is a once-only step of the schema 16 upgrade', strpos((string) file_get_contents(RSL_PLUGIN_DIR . 'includes/class-rsl-database.php'), "!get_option('rsl_owing_wording_16')") !== false);
+delete_option(RSL_Mail_Texts::TEXT_OPTION);
 
 } catch (Throwable $t) {
     $fails++;

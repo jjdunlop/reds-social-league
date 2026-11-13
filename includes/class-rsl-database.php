@@ -513,5 +513,12 @@ class RSL_Database {
             RSL_Fixture_Mail::baseline();
             update_option('rsl_fx_baseline_15', 1, false);
         }
+        // Once only (schema 16, 0.26.0: a team that owes isn't fixtured): wording saved for the
+        // owing email and lines was written for the old limit, so it is dropped and the built-in
+        // text is used. Never again: wording an admin saves after this is theirs.
+        if (method_exists('RSL_Mail_Texts', 'forget_owing_wording') && !get_option('rsl_owing_wording_16')) {
+            RSL_Mail_Texts::forget_owing_wording();
+            update_option('rsl_owing_wording_16', 1, false);
+        }
     }
 }

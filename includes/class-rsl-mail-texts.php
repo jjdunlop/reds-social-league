@@ -35,6 +35,15 @@ class RSL_Mail_Texts {
 
     const TEXT_OPTION = 'rsl_mail_texts';
     const SWITCH_OPTION = 'rsl_mail_switches';
+    /**
+     * 0.26.0 (a team that owes isn't fixtured): the values taken out, and the email and lines whose
+     * wording was about the old limit. Saved text holding a removed value is never used (stale()),
+     * and the upgrade drops what was saved for those keys once (forget_owing_wording()), so no email
+     * goes out naming an amount a team may owe.
+     */
+    const REMOVED_VALUES = array('{max_owing}', '{pay_needed}');
+    const OWING_EMAILS = array('fx_owing');
+    const OWING_LINES = array('money_owing', 'money_over', 'owing_pay', 'owing_paid', 'say_owing');
     const SUBJECT_MAX = 150;
     const BODY_MAX = 4000;
     const LINE_MAX = 600;
@@ -543,6 +552,45 @@ class RSL_Mail_Texts {
             'lines' => isset($t['lines']) && is_array($t['lines']) ? $t['lines'] : array());
     }
 
+    /** Does a saved text hold a value the emails no longer fill (it would print as typed, braces and all)? */
+    public static function stale($text) {
+        foreach (self::REMOVED_VALUES as $value) {
+            if (strpos((string) $text, $value) !== false) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The 0.26.0 upgrade, once: drop the wording saved for the owing email and lines, which was
+     * written for the old limit. The built-in text is used from then on; an admin can change it
+     * again on Social League > Emails. Returns how many saved texts were dropped.
+     */
+    public static function forget_owing_wording() {
+        $t = get_option(self::TEXT_OPTION, array());
+        if (!is_array($t)) {
+            return 0;
+        }
+        $dropped = 0;
+        foreach (self::OWING_EMAILS as $key) {
+            if (isset($t['emails'][$key])) {
+                unset($t['emails'][$key]);
+                $dropped++;
+            }
+        }
+        foreach (self::OWING_LINES as $key) {
+            if (isset($t['lines'][$key])) {
+                unset($t['lines'][$key]);
+                $dropped++;
+            }
+        }
+        if ($dropped) {
+            update_option(self::TEXT_OPTION, $t, false);
+        }
+        return $dropped;
+    }
+
     /** An email's wording as used now: array(subject, body), the saved text or else the built-in, field by field. */
     public static function wording($key) {
         $emails = self::emails();
@@ -556,8 +604,8 @@ class RSL_Mail_Texts {
             $s = isset($saved['emails'][$key]) && is_array($saved['emails'][$key]) ? $saved['emails'][$key] : array();
         }
         return array(
-            'subject' => isset($s['subject']) && trim((string) $s['subject']) !== '' ? (string) $s['subject'] : $emails[$key]['subject'],
-            'body' => isset($s['body']) && trim((string) $s['body']) !== '' ? (string) $s['body'] : $emails[$key]['body'],
+            'subject' => isset($s['subject']) && trim((string) $s['subject']) !== '' && !self::stale($s['subject']) ? (string) $s['subject'] : $emails[$key]['subject'],
+            'body' => isset($s['body']) && trim((string) $s['body']) !== '' && !self::stale($s['body']) ? (string) $s['body'] : $emails[$key]['body'],
         );
     }
 
@@ -571,7 +619,7 @@ class RSL_Mail_Texts {
             return trim((string) self::$draft['lines'][$key]) !== '' ? (string) self::$draft['lines'][$key] : $lines[$key]['text'];
         }
         $saved = self::saved();
-        return isset($saved['lines'][$key]) && trim((string) $saved['lines'][$key]) !== '' ? (string) $saved['lines'][$key] : $lines[$key]['text'];
+        return isset($saved['lines'][$key]) && trim((string) $saved['lines'][$key]) !== '' && !self::stale($saved['lines'][$key]) ? (string) $saved['lines'][$key] : $lines[$key]['text'];
     }
 
     /** Has the admin changed this email (subject or message)? */
