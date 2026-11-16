@@ -159,6 +159,11 @@ try {
     $p9 = RSL_Mail::log(array('q' => $token, 'page' => 9), 2);
     $check('...paging: 2 a page is 3 pages, the last holding the oldest, a page past the end is the last', $p1['pages'] === 3 && $ids_of($p1) === array($r5, $r4)
         && $ids_of($p3) === array($r1) && $p9['page'] === 3 && $ids_of($p9) === array($r1));
+    // Queued first but sent last: it goes to the top, by the time the screen shows.
+    $r1_was = $wpdb->get_row($wpdb->prepare("SELECT created_at, sent_at FROM $table WHERE id = %d", $r1));
+    $wpdb->update($table, array('created_at' => date('Y-m-d H:i:s', current_time('timestamp') - 7200), 'sent_at' => date('Y-m-d H:i:s', current_time('timestamp') + 60)), array('id' => $r1));
+    $check('...ordered by when each went (queued earliest but sent last is first)', $ids_of(RSL_Mail::log(array('q' => $token))) === array($r1, $r5, $r4, $r3, $r2));
+    $wpdb->update($table, array('created_at' => $r1_was->created_at, 'sent_at' => $r1_was->sent_at), array('id' => $r1));
     $row = RSL_Mail::log_row($r5);
     $check('log_row(): the whole row, the body too', $row && (int) $row->id === $r5 && $row->body === "Join Dig Deep $suffix today.\n");
     $check('...none for 0 or an id with no row', RSL_Mail::log_row(0) === null && RSL_Mail::log_row(-3) === null);

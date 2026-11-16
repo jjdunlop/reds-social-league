@@ -750,7 +750,8 @@ class RSL_Mail {
     }
 
     /**
-     * One page of the log, newest first (the order queued): array(rows, total, page, pages,
+     * One page of the log, newest first by the time the screen shows (when it went, or when it was
+     * queued for one not sent; then the newest row): array(rows, total, page, pages,
      * per_page, filters). Rows hold everything but the body (log_row() has it). The search looks
      * in the address, the subject and the text, and at accounts: one whose name, login or email
      * holds it brings its emails (the first 200 such accounts). Two queries, three with a search.
@@ -766,7 +767,7 @@ class RSL_Mail {
         $pages = max(1, (int) ceil($total / $per));
         $f['page'] = min($f['page'], $pages);
         $rows = $wpdb->get_results($wpdb->prepare(
-            "SELECT id, user_id, to_email, subject, dedupe, created_at, sent_at, attempts, last_error FROM $table WHERE $where ORDER BY id DESC LIMIT %d OFFSET %d",
+            "SELECT id, user_id, to_email, subject, dedupe, created_at, sent_at, attempts, last_error FROM $table WHERE $where ORDER BY COALESCE(sent_at, created_at) DESC, id DESC LIMIT %d OFFSET %d",
             array_merge($params, array($per, ($f['page'] - 1) * $per))
         ));
         return array('rows' => $rows ? $rows : array(), 'total' => $total, 'page' => $f['page'], 'pages' => $pages, 'per_page' => $per, 'filters' => $f);
