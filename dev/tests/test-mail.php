@@ -102,9 +102,12 @@ try {
     $check('and they go', !array_filter($mine(), function ($r) { return $r->sent_at === null; }));
 
     $old = $mine()[0];
-    $wpdb->update($table, array('sent_at' => date('Y-m-d H:i:s', current_time('timestamp') - 40 * DAY_IN_SECONDS)), array('id' => $old->id));
+    $kept = $mine()[1];
+    $wpdb->update($table, array('sent_at' => date('Y-m-d H:i:s', current_time('timestamp') - (RSL_Mail::KEEP_DAYS + 1) * DAY_IN_SECONDS)), array('id' => $old->id));
+    $wpdb->update($table, array('sent_at' => date('Y-m-d H:i:s', current_time('timestamp') - (RSL_Mail::KEEP_DAYS - 1) * DAY_IN_SECONDS)), array('id' => $kept->id));
     RSL_Mail::prune();
-    $check('sent mail older than 30 days is deleted', !$wpdb->get_var($wpdb->prepare("SELECT id FROM $table WHERE id = %d", $old->id)) && count($mine()) > 1);
+    $check('sent mail older than ' . RSL_Mail::KEEP_DAYS . ' days is deleted, a day younger is kept (0.27.0: 90 days, for the log)', RSL_Mail::KEEP_DAYS === 90
+        && !$wpdb->get_var($wpdb->prepare("SELECT id FROM $table WHERE id = %d", $old->id)) && $wpdb->get_var($wpdb->prepare("SELECT id FROM $table WHERE id = %d", $kept->id)) && count($mine()) > 1);
 
     // --- The club look (0.16.0) ---------------------------------------------------------------
     $by_subject = function ($subject) use (&$captured) {

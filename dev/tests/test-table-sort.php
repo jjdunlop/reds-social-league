@@ -44,12 +44,12 @@ try {
 
     // ------------------------------------------------------------ which admin pages
     $pages = array(RSL_Admin::PAGE, RSL_Admin::REG_PAGE, RSL_Admin_Courts::PAGE, RSL_Admin_Fixtures::PAGE, RSL_Admin_Officials::PAGE,
-        RSL_Admin_Payments::PAGE, RSL_Admin_Free_Agents::PAGE, RSL_Admin_Emails::PAGE, RSL_Access::PAGE);
+        RSL_Admin_Payments::PAGE, RSL_Admin_Free_Agents::PAGE, RSL_Admin_Emails::PAGE, RSL_Admin_Email_Log::PAGE, RSL_Access::PAGE);
     $missed = array();
     foreach ($pages as $slug) {
         if (!RSL_Table_Sort::applies($slug)) { $missed[] = $slug; }
     }
-    $check('every Social League admin page is taken', count($pages) === 9 && !$missed, implode(', ', $missed));
+    $check('every Social League admin page is taken', count($pages) === 10 && !$missed, implode(', ', $missed));
     $taken = array();
     foreach (array('', 'team-oversight', 'team-oversight-invoices', 'club-membership', 'wc-settings', 'xrsl-teams', 'RSL-teams', 'rsl') as $slug) {
         if (RSL_Table_Sort::applies($slug)) { $taken[] = $slug; }

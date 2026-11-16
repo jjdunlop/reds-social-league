@@ -191,11 +191,12 @@ class RSL_Requests {
             $next = 'Sort it out with the other team, then mark it handled on Social League > Fixtures:';
         }
         $labels = RSL_Fixtures::round_labels($team->season);
-        $sent = RSL_Mail::send_now($to, '[Social League] ' . $team->name . " can't make " . $labels[$night->id],
+        $sent = RSL_Mail::send_logged($to, '[Social League] ' . $team->name . " can't make " . $labels[$night->id],
             $team->name . " has told us they can't make their game(s) on " . date_i18n('l j F', strtotime($night->night_date)) . ' (' . $labels[$night->id] . ")"
             . ($req->late ? (RSL_Payments::late_fees_for_request($req->id) > 0 ? ', after the cut-off (they pay both teams\' fees)' : ', after the cut-off, but the other team had already pulled out (no late fee)') : '') . ".\n\n"
             . $next . "\n"
-            . admin_url('admin.php?page=' . RSL_Admin_Fixtures::PAGE . '&season=' . $team->season . '&night=' . $night->id) . "\n");
+            . admin_url('admin.php?page=' . RSL_Admin_Fixtures::PAGE . '&season=' . $team->season . '&night=' . $night->id) . "\n",
+            0, 'cant_make'); // kept for the sent emails log
         if (!$sent) {
             error_log('Reds Social League: the "can\'t make it" email for request #' . intval($req->id) . ' could not be sent.');
         }

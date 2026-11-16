@@ -281,7 +281,9 @@ class RSL_Admin_Fixtures {
             <?php elseif ($games): ?><span class="rsl-fx-pill is-draft">Draft — not public yet</span><?php endif; ?>
         </h2>
         <?php $mail_line = RSL_Fixture_Mail::status_line($night); ?>
-        <?php if ($mail_line !== ''): ?><p class="description rsl-fx-mail"><?php echo esc_html($mail_line); ?></p><?php endif; ?>
+        <?php $mail_rows = RSL_Mail::night_count($night->id); // 0.27.0: the night's emails on Sent emails ?>
+        <?php if ($mail_line !== '' || $mail_rows): ?><p class="description rsl-fx-mail"><?php echo esc_html($mail_line); ?>
+            <?php if ($mail_rows): ?><a href="<?php echo esc_url(RSL_Admin_Email_Log::url(array('night' => intval($night->id)))); ?>">See this night's emails</a><?php endif; ?></p><?php endif; ?>
 
         <?php if ($night->type === 'bye'): ?>
             <p>No games — this night is a bye<?php echo $night->note !== '' ? ' (' . esc_html($night->note) . ')' : ''; ?>. Change that in Courts &amp; Nights.</p>

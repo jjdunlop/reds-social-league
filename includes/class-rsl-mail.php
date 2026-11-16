@@ -8,8 +8,14 @@
  *
  * Stored as plain text. Sent in the club's email look (the Club Manager's
  * TeamOversight_Email) when it's there, else as plain text; send_now() is
- * the one send path, also used by the few emails sent straight away.
- * Sent rows are pruned after 30 days.
+ * the one send path, also used by the few emails sent straight away, which
+ * send_logged() keeps here too (0.27.0). Sent rows are pruned after KEEP_DAYS.
+ *
+ * The sent emails log (0.27.0, club request 16 Nov 2026: league admins can't
+ * see the club's sent mail, and copying them into every email would bury
+ * them): every league email is a row here, so Social League → Sent emails
+ * (RSL_Admin_Email_Log) can list them. log() is its query, kind_of() names
+ * each row's kind from the start of its dedupe key (KINDS).
  *
  * Sending order (0.24.0, schema 15): a row's priority (PRIORITY_URGENT for an
  * email that changes what a team was told, PRIORITY_BULK for players' weekly
@@ -28,8 +34,29 @@ class RSL_Mail {
 
     const BATCH = 25;
     const MAX_ATTEMPTS = 3;
-    const KEEP_DAYS = 30;
+    /** Sent rows are kept this long (0.27.0: a whole season for the log, the longest being 12 weeks; 30 before). */
+    const KEEP_DAYS = 90;
     const SEND_HOOK = 'rsl_send_outbox';
+
+    /**
+     * The log's kinds (0.27.0): kind => array(label, the dedupe key starts that make it). A key
+     * with none of these starts is KIND_OTHER. A new email's key starts with one of these, or a
+     * new kind goes here.
+     */
+    const KINDS = array(
+        'fixtures' => array('Fixtures', array('fx:')),
+        'jobs' => array('Ref jobs', array('jobs:')),
+        'applications' => array('Team applications', array('sent:approval:')),
+        'joining' => array('Invites, joining and leaving', array('inv:', 'inv-ok:', 'rollinv:', 'req:', 'req-ok:', 'req-no:', 'req-exp:', 'admin-place:', 'removed:', 'sent:invite:')),
+        'free_agents' => array('Free agents and placement', array('fa-joined:', 'optout:', 'deadline:', 'placed:', 'placed-team:', 'newcap:', 'unplaced:')),
+        'cant_make' => array('Can\'t make it, to the league contacts', array('sent:cant_make:')),
+    );
+    const KIND_OTHER = 'other';
+    /** The log's statuses (log(): status). */
+    const STATUSES = array('waiting' => 'Waiting to send', 'sent' => 'Sent', 'failed' => 'Failed');
+    const LOG_PER_PAGE = 50;
+    /** The longest search the log takes (characters). */
+    const SEARCH_MAX = 100;
 
     /** Sending order (schema 15's outbox.priority): higher first, then the order queued. */
     const PRIORITY_BULK = -1;
@@ -372,17 +399,17 @@ class RSL_Mail {
     /**
      * An email as a player would get it, for an admin preview (0.24.0, Social League > Emails): the
      * club look's HTML, built as send_now() builds it (the same button labels, the registered
-     * player's footer line), or '' without the club look (the screen then shows the plain text).
-     * Sends nothing; never throws.
+     * player's footer line, or for $to as send_now() would word it: the sent emails log, 0.27.0),
+     * or '' without the club look (the screen then shows the plain text). Sends nothing; never throws.
      */
-    public static function preview_html($subject, $body) {
+    public static function preview_html($subject, $body, $to = array()) {
         if (!self::club_look_available()) {
             return '';
         }
         try {
             $email = TeamOversight_Email::render(self::club_email($subject, $body, array(
                 'labels' => self::button_labels(),
-                'why' => self::why(array()),
+                'why' => self::why($to), // the sent emails log passes the row's address: a league contact's footer line
             )));
         } catch (Throwable $t) {
             return '';
@@ -582,7 +609,7 @@ class RSL_Mail {
         return $headers;
     }
 
-    /** Delete sent emails older than KEEP_DAYS (they hold names and emails). */
+    /** Delete sent emails older than KEEP_DAYS (they hold names and emails; the log shows what's left). */
     public static function prune() {
         global $wpdb;
         return (int) $wpdb->query($wpdb->prepare(
@@ -621,5 +648,205 @@ class RSL_Mail {
             self::schedule_send();
         }
         return $n;
+    }
+
+    // ------------------------------------------------------------------
+    // The sent emails log (0.27.0)
+    // ------------------------------------------------------------------
+
+    /**
+     * Send one email now and keep it in the outbox, so the log has the few emails sent straight
+     * away (a captain's application decided, an email invite, the league contacts' can't-make-it
+     * notice): kept as sent, or as failed with its reason, which Retry failed sends again. $kind
+     * ends its key's 'sent:' start (KINDS). Returns as send_now(); keeping the row never changes
+     * whether the email went.
+     */
+    public static function send_logged($to, $subject, $body, $user_id, $kind) {
+        $ok = self::send_now($to, $subject, $body);
+        try {
+            self::record($to, $subject, $body, $user_id, 'sent:' . sanitize_key($kind) . ':' . wp_generate_uuid4(), $ok);
+        } catch (Throwable $t) {
+            // The email went (or didn't) either way.
+        }
+        return $ok;
+    }
+
+    /** One row for an email already tried (send_logged()): its id, or 0. */
+    private static function record($to, $subject, $body, $user_id, $dedupe, $ok) {
+        global $wpdb;
+        $address = implode(', ', self::recipients($to));
+        if ($address === '') {
+            return 0;
+        }
+        $now = current_time('mysql');
+        $done = $wpdb->insert(RSL_Database::table('outbox'), array(
+            'user_id' => (int) $user_id,
+            'to_email' => function_exists('mb_strcut') ? mb_strcut($address, 0, 255, 'UTF-8') : substr($address, 0, 255),
+            'subject' => wp_strip_all_tags(substr((string) $subject, 0, 255)),
+            'body' => (string) $body,
+            'dedupe' => $dedupe,
+            'created_at' => $now,
+            'sent_at' => $ok ? $now : null,
+            'attempts' => $ok ? 1 : self::MAX_ATTEMPTS,
+            'last_error' => $ok ? '' : substr(self::$last_error !== '' ? self::$last_error : 'wp_mail returned false', 0, 255),
+        ));
+        return $done ? (int) $wpdb->insert_id : 0;
+    }
+
+    /** A row's kind from its dedupe key (pure): a KINDS key, or KIND_OTHER. */
+    public static function kind_of($dedupe) {
+        $dedupe = (string) $dedupe;
+        foreach (self::KINDS as $kind => $k) {
+            foreach ($k[1] as $start) {
+                if (strpos($dedupe, $start) === 0) {
+                    return $kind;
+                }
+            }
+        }
+        return self::KIND_OTHER;
+    }
+
+    /** kind => label, Other last (pure). */
+    public static function kinds() {
+        $out = array();
+        foreach (self::KINDS as $kind => $k) {
+            $out[$kind] = $k[0];
+        }
+        $out[self::KIND_OTHER] = 'Other';
+        return $out;
+    }
+
+    /** A row's status (pure): waiting, sent or failed (STATUSES). */
+    public static function status_of($row) {
+        if (isset($row->sent_at) && $row->sent_at !== null && $row->sent_at !== '') {
+            return 'sent';
+        }
+        return isset($row->attempts) && intval($row->attempts) >= self::MAX_ATTEMPTS ? 'failed' : 'waiting';
+    }
+
+    /**
+     * The log's filters, checked (pure): status (a STATUSES key or ''), kind (a kinds() key or ''),
+     * q (the search: spaces run together, trimmed, at most SEARCH_MAX characters), user (an account
+     * id, 0 for anyone), night (a night id, 0 for any), page (from 1). Anything else is dropped.
+     */
+    public static function log_filters($args) {
+        $args = is_array($args) ? $args : array();
+        $get = function ($k) use ($args) {
+            return isset($args[$k]) && is_scalar($args[$k]) ? (string) $args[$k] : '';
+        };
+        $status = $get('status');
+        $kind = $get('kind');
+        $q = trim((string) preg_replace('/\s+/u', ' ', $get('q')));
+        $q = function_exists('mb_substr') ? mb_substr($q, 0, self::SEARCH_MAX, 'UTF-8') : substr($q, 0, self::SEARCH_MAX);
+        $kinds = self::kinds();
+        return array(
+            'status' => $status !== '' && array_key_exists($status, self::STATUSES) ? $status : '',
+            'kind' => $kind !== '' && isset($kinds[$kind]) ? $kind : '',
+            'q' => $q,
+            'user' => max(0, intval($get('user'))),
+            'night' => max(0, intval($get('night'))),
+            'page' => max(1, intval($get('page'))),
+        );
+    }
+
+    /**
+     * One page of the log, newest first (the order queued): array(rows, total, page, pages,
+     * per_page, filters). Rows hold everything but the body (log_row() has it). The search looks
+     * in the address, the subject and the text, and at accounts: one whose name, login or email
+     * holds it brings its emails (the first 200 such accounts). Two queries, three with a search.
+     */
+    public static function log($args = array(), $per_page = self::LOG_PER_PAGE) {
+        global $wpdb;
+        $f = self::log_filters($args);
+        $table = RSL_Database::table('outbox');
+        list($where, $params) = self::log_where($f);
+        $count = "SELECT COUNT(*) FROM $table WHERE $where";
+        $total = (int) $wpdb->get_var($params ? $wpdb->prepare($count, $params) : $count);
+        $per = max(1, min(200, intval($per_page)));
+        $pages = max(1, (int) ceil($total / $per));
+        $f['page'] = min($f['page'], $pages);
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT id, user_id, to_email, subject, dedupe, created_at, sent_at, attempts, last_error FROM $table WHERE $where ORDER BY id DESC LIMIT %d OFFSET %d",
+            array_merge($params, array($per, ($f['page'] - 1) * $per))
+        ));
+        return array('rows' => $rows ? $rows : array(), 'total' => $total, 'page' => $f['page'], 'pages' => $pages, 'per_page' => $per, 'filters' => $f);
+    }
+
+    /** log()'s WHERE (every value a placeholder) and its values, in order. */
+    private static function log_where($f) {
+        global $wpdb;
+        $where = array('1=1');
+        $params = array();
+        if ($f['status'] === 'sent') {
+            $where[] = 'sent_at IS NOT NULL';
+        } elseif ($f['status'] === 'waiting') {
+            $where[] = 'sent_at IS NULL AND attempts < %d';
+            $params[] = self::MAX_ATTEMPTS;
+        } elseif ($f['status'] === 'failed') {
+            $where[] = 'sent_at IS NULL AND attempts >= %d';
+            $params[] = self::MAX_ATTEMPTS;
+        }
+        if ($f['kind'] === self::KIND_OTHER) {
+            foreach (self::KINDS as $k) {
+                foreach ($k[1] as $start) {
+                    $where[] = 'dedupe NOT LIKE %s';
+                    $params[] = $wpdb->esc_like($start) . '%';
+                }
+            }
+        } elseif ($f['kind'] !== '') {
+            $or = array();
+            foreach (self::KINDS[$f['kind']][1] as $start) {
+                $or[] = 'dedupe LIKE %s';
+                $params[] = $wpdb->esc_like($start) . '%';
+            }
+            $where[] = '(' . implode(' OR ', $or) . ')';
+        }
+        if ($f['user'] > 0) {
+            $where[] = 'user_id = %d';
+            $params[] = $f['user'];
+        }
+        if ($f['night'] > 0) {
+            $where[] = '(dedupe LIKE %s OR dedupe LIKE %s)';
+            $params[] = 'fx:' . $f['night'] . ':%';
+            $params[] = 'jobs:' . $f['night'] . ':%';
+        }
+        if ($f['q'] !== '') {
+            $like = '%' . $wpdb->esc_like($f['q']) . '%';
+            $or = array('to_email LIKE %s', 'subject LIKE %s', 'body LIKE %s');
+            array_push($params, $like, $like, $like);
+            $ids = array_map('intval', (array) $wpdb->get_col($wpdb->prepare(
+                "SELECT ID FROM {$wpdb->users} WHERE display_name LIKE %s OR user_email LIKE %s OR user_login LIKE %s ORDER BY ID LIMIT 200",
+                $like, $like, $like
+            )));
+            if ($ids) {
+                $or[] = 'user_id IN (' . implode(',', $ids) . ')';
+            }
+            $where[] = '(' . implode(' OR ', $or) . ')';
+        }
+        return array(implode(' AND ', $where), $params);
+    }
+
+    /** One row of the log, its body included, or null. */
+    public static function log_row($id) {
+        global $wpdb;
+        $id = intval($id);
+        if ($id <= 0) {
+            return null;
+        }
+        $row = $wpdb->get_row($wpdb->prepare("SELECT * FROM " . RSL_Database::table('outbox') . " WHERE id = %d", $id));
+        return $row ? $row : null;
+    }
+
+    /** How many rows a night's fixtures and ref jobs emails have (the Fixtures screen's link to the log). */
+    public static function night_count($night_id) {
+        global $wpdb;
+        $id = intval($night_id);
+        if ($id <= 0) {
+            return 0;
+        }
+        return (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM " . RSL_Database::table('outbox') . " WHERE dedupe LIKE %s OR dedupe LIKE %s",
+            'fx:' . $id . ':%', 'jobs:' . $id . ':%'
+        ));
     }
 }

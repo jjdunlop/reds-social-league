@@ -929,7 +929,8 @@ class RSL_Admin_Free_Agents {
         if (is_array($sent) && isset($sent[0], $sent[1]) && ($sent[0] || $sent[1])) {
             $h .= ' <span class="rsl-fa-sub">— opening this page just sent ' . intval($sent[0]) . ($sent[1] ? ' (' . intval($sent[1]) . ' failed)' : '') . '</span>';
         }
-        $h .= '</p><p class="description">League emails (joining the list, invites, requests, placements) are queued and sent in batches by the hourly job; opening this page sends a few too. Each email goes once, however often an action is repeated.</p>';
+        $h .= '</p><p class="description">League emails (joining the list, invites, requests, placements) are queued and sent in batches by the hourly job; opening this page sends a few too. Each email goes once, however often an action is repeated.'
+            . ' <a href="' . esc_url(RSL_Admin_Email_Log::url()) . '">See every email on Sent emails</a>.</p>';
         $h .= '<div class="rsl-fa-actions"><form method="post" action="' . esc_url($post) . '">' . self::fields('send_mail', $season, 'overview')
             . '<button class="button"' . ($c['queued'] ? '' : ' disabled') . '>Send queued emails now</button></form>';
         if ($c['failed']) {

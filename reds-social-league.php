@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Reds Social League
  * Description: MURVC's social volleyball league: player registration and social rego, captain team applications, invites and rosters, courts and game nights, fixtures, results, ratings and ladders.
- * Version: 0.26.1
+ * Version: 0.27.0
  * Author: MURVC
  * Requires at least: 6.0
  * Requires PHP: 7.4
@@ -13,7 +13,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('RSL_VERSION', '0.26.1');
+define('RSL_VERSION', '0.27.0');
 define('RSL_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('RSL_PLUGIN_URL', plugin_dir_url(__FILE__));
 
@@ -51,6 +51,7 @@ require_once RSL_PLUGIN_DIR . 'includes/class-rsl-admin-officials.php';
 require_once RSL_PLUGIN_DIR . 'includes/class-rsl-admin-payments.php';
 require_once RSL_PLUGIN_DIR . 'includes/class-rsl-admin-free-agents.php';
 require_once RSL_PLUGIN_DIR . 'includes/class-rsl-admin-emails.php';
+require_once RSL_PLUGIN_DIR . 'includes/class-rsl-admin-email-log.php';
 require_once RSL_PLUGIN_DIR . 'includes/class-rsl-table-sort.php';
 require_once RSL_PLUGIN_DIR . 'includes/class-rsl-promo.php';
 
@@ -138,5 +139,6 @@ function rsl_init() {
         new RSL_Admin_Payments();
         new RSL_Admin_Free_Agents();
         new RSL_Admin_Emails(); // 0.24.0: Social League > Emails
+        new RSL_Admin_Email_Log(); // 0.27.0: Social League > Sent emails
     }
 }
