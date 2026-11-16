@@ -6,6 +6,39 @@ nights, automatic fixtures, results, ratings and ladders, referees and a
 live scoreboard, and team balances. Still to come: the sub list and
 finals (see `CLAUDE.md`).
 
+## Sent emails (0.27.0)
+
+Club request, 16 Nov 2026. League admins can't see the sent mail of the
+club's email account, and copying them into every email would bury them.
+**Social League → Sent emails** lists every email the league has sent,
+newest first, for anyone who runs the league (administrators and Social
+League admins).
+
+- Search by name, email address, team or any words in the email. A
+  person's name links to every email they were sent.
+- Narrow it by kind (Fixtures, Ref jobs, Team applications, Invites,
+  joining and leaving, Free agents and placement, the league contacts'
+  can't-make-it notice, Other) and by status (waiting to send, sent,
+  failed).
+- Open an email to see it as the person got it. It is rebuilt from the
+  stored text in the club's email look as it is today, with the plain text
+  under it.
+- Each night on Social League → Fixtures links to that night's fixtures
+  and ref jobs emails.
+- Send waiting emails now and Retry failed work here as on the Free Agents
+  overview, and the screen says when sending is paused after two failed
+  sends in a row.
+
+Sent emails are now kept 90 days instead of 30, so a whole season stays
+in the list. The three emails that used to go straight out without being
+kept are kept too: a captain's application approved or declined, an invite
+by email, and the league contacts' can't-make-it notice. One of them that
+fails is kept as failed, so Retry failed sends it again.
+
+The Club Manager's merge tool already refuses to merge away an account
+that has league email waiting or sent, so that now holds for 90 days after
+its last one.
+
 ## Greetings by preferred name (0.26.1)
 
 Club decision, 13 Nov 2026. A league email greets a person by their
@@ -1860,8 +1893,9 @@ buttons says so.
   placed and closes their other requests and invites.
 - **Email queue** (`rsl_outbox`, `RSL_Mail`): free-agent emails are queued
   with a dedupe key and sent in batches of 25 by cron (`rsl_hourly`,
-  `rsl_send_outbox`); sent mail is deleted after 30 days. The Free Agents
-  screen shows queued/failed mail and can send now or retry.
+  `rsl_send_outbox`); sent mail is deleted after 30 days (90 since 0.27.0). The Free Agents
+  screen shows queued/failed mail and can send now or retry; since 0.27.0
+  Social League → Sent emails lists every email.
 - **Money:** registering, the list and being placed are free; the rego is
   needed before a first game. Team cards offer "Pay my share": each
   player's fair part of what the rest of the season still needs, less what
