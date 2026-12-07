@@ -375,8 +375,12 @@ class RSL_Mail {
             return;
         }
         $data = $error->get_error_data();
-        if (!is_array($data) || !isset($data['to']) || !array_intersect(array_map('strtolower', self::recipients($data['to'])), self::$main_to)) {
-            return;
+        if (is_array($data) && isset($data['to'])) {
+            if (!array_intersect(array_map('strtolower', self::recipients($data['to'])), self::$main_to)) {
+                return; // a copy to an extra address, not this email
+            }
+        } elseif (self::$last_error !== '') {
+            return; // no recipients named (some mailers): keep the first reason only
         }
         self::$last_error = $error->get_error_message();
     }
