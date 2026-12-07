@@ -177,8 +177,9 @@ class RSL_Admin_Emails {
     /**
      * Send me a test: each preview of one email (made-up data, the saved wording, the admin's own
      * first name in the greeting) to the signed-in admin's own address, now, through
-     * RSL_Mail::send_now() (never queued). Nothing on the form can change the address.
-     * Returns array(type, message) for the notice.
+     * RSL_Mail::send_now() (never queued). Nothing on the form can change the address. A test is
+     * never copied to the admin's extra addresses (0.28.0). Returns array(type, message) for the
+     * notice.
      */
     public static function send_test($key) {
         $me = wp_get_current_user();
@@ -198,7 +199,7 @@ class RSL_Admin_Emails {
             }
             // More than one preview: each test names its own, so they can be told apart.
             $subject = '[Test] ' . $s['subject'] . (count($shapes) > 1 ? ' (' . $label . ')' : '');
-            if (RSL_Mail::send_now($address, $subject, $s['body'])) {
+            if (RSL_Mail::send_now($address, $subject, $s['body'], false)) {
                 $sent++;
             } else {
                 $error = RSL_Mail::last_error();

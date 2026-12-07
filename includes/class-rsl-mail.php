@@ -24,6 +24,11 @@
  * which withdraw_unsent() shares, so a row being sent is never withdrawn), and
  * every drain keeps to a time budget, capped under WP-cron by the request's
  * age (time_left()): one WP-cron request runs every due event back to back.
+ *
+ * Copies to a member's extra addresses (0.28.0, club request, 7 Dec 2026): the club look's headers
+ * carry COPIES_HEADER on mail to a player or captain, never on the league contacts' mail or an
+ * Emails screen test, and the Club Manager (2.0.5) sends each extra address on that account its
+ * own copy. The plain wp_mail() path asks for none.
  */
 
 if (!defined('ABSPATH')) {
@@ -87,6 +92,11 @@ class RSL_Mail {
     /** A "Label:" line longer than this stays as text above the button. */
     const BUTTON_LABEL_MAX = 40;
     const PREHEADER_MAX = 120;
+    /**
+     * Asks the Club Manager's TeamOversight_Email::send() to copy the email to the extra addresses
+     * of the account it goes to (0.28.0). send() strips it before the email goes.
+     */
+    const COPIES_HEADER = 'X-MURVC-Copies: member';
 
     /** The last send_now() failure message, for the outbox row ('' after a success). */
     private static $last_error = '';
@@ -367,9 +377,11 @@ class RSL_Mail {
     /**
      * Send one email now: the club look when available, else wp_mail()
      * plain text exactly as before. $to is an address or an array of them.
-     * Never throws: false on failure, with the reason in last_error().
+     * $copies false asks for no copies to extra addresses (0.28.0: the
+     * Emails screen's test send). Never throws: false on failure, with the
+     * reason in last_error().
      */
-    public static function send_now($to, $subject, $body) {
+    public static function send_now($to, $subject, $body, $copies = true) {
         self::$last_error = '';
         add_action('wp_mail_failed', array(__CLASS__, 'note_failure'));
         try {
@@ -378,7 +390,7 @@ class RSL_Mail {
                     'labels' => self::button_labels(),
                     'why' => self::why($to),
                 )));
-                $ok = TeamOversight_Email::send($to, $subject, $email, self::club_headers($to));
+                $ok = TeamOversight_Email::send($to, $subject, $email, self::club_headers($to, $copies));
             } else {
                 $ok = wp_mail($to, $subject, $body);
             }
@@ -583,8 +595,11 @@ class RSL_Mail {
      * Reply-To; the league names no sender of its own), then Reply-To the
      * league contact emails as set on Team Balances → Rules (not the site
      * admin fallback), left off when every recipient is a league contact.
+     * Then COPIES_HEADER (0.28.0) unless every recipient is a league
+     * contact or $copies is false: a player's or captain's email is copied
+     * to their extra addresses, the league contacts' mail never is.
      */
-    private static function club_headers($to) {
+    private static function club_headers($to, $copies = true) {
         $headers = array();
         if (class_exists('TeamOversight_Payments') && method_exists('TeamOversight_Payments', 'get_email_headers')) {
             foreach ((array) TeamOversight_Payments::get_email_headers() as $header) {
@@ -603,8 +618,12 @@ class RSL_Mail {
             }
         }
         $reply_to = array_values(array_unique($reply_to));
-        if ($reply_to && !self::all_contacts($to)) {
+        $contacts = self::all_contacts($to);
+        if ($reply_to && !$contacts) {
             $headers[] = 'Reply-To: ' . implode(', ', $reply_to);
+        }
+        if ($copies && !$contacts) {
+            $headers[] = self::COPIES_HEADER;
         }
         return $headers;
     }

@@ -574,7 +574,11 @@ class RSL_Fixture_Mail {
         }
     }
 
-    /** People who get a reader's email: the reader (club decision 6; the one place a parent copy can be added). */
+    /**
+     * People who get a reader's email: the reader (club decision 6; the one place a parent copy can be
+     * added). Since 0.28.0 the Club Manager copies it to the extra addresses on the reader's account
+     * when it sends (RSL_Mail::COPIES_HEADER), so nothing is added here.
+     */
     public static function recipients_for($user_id) {
         return array(intval($user_id));
     }
