@@ -171,7 +171,8 @@ try {
     $only = RSL_Mail::last_error();
     remove_filter('pre_wp_mail', $stray, 1001);
     $check('a failure for another address after the email\'s own: the own one is kept', !$went && $own === 'Own address failed', $own);
-    $check('...with only other failures reported: the plain reason, never the other address', !$went2 && $only === 'wp_mail returned false' && strpos($only, $parent) === false, $only);
+    // A failure naming no address is this email's (copies only go once it went), so its reason is kept.
+    $check('...with only other failures reported: the reason that names no address, never the other address', !$went2 && $only === 'Failed with no address given' && strpos($only, $parent) === false, $only);
     remove_filter('pre_wp_mail', $capture, 5);
     remove_filter('pre_wp_mail', $ok, 1000);
 
