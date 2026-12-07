@@ -1489,12 +1489,14 @@ class RSL_Free_Agents {
     /**
      * Queue one email with a greeting and sign-off: queued as plain text; sent in the club look. To an
      * account, RSL_Mail::letter() (the one home of the greeting and sign-off); to an address, no greeting.
+     * $copies false for an email with another person's contact details (0.28.0: never copied to the
+     * extra addresses on the account); mail to an address is never copied anyway.
      */
-    public static function mail($to, $subject, $text, $dedupe) {
+    public static function mail($to, $subject, $text, $dedupe, $copies = true) {
         if (is_numeric($to)) {
-            return RSL_Mail::letter($to, $subject, $text, $dedupe);
+            return RSL_Mail::letter($to, $subject, $text, $dedupe, RSL_Mail::PRIORITY_NORMAL, $copies);
         }
-        return RSL_Mail::queue($to, $subject, $text . "\n\n— Reds Social League\n", $dedupe);
+        return RSL_Mail::queue($to, $subject, $text . "\n\n— Reds Social League\n", $dedupe, RSL_Mail::PRIORITY_NORMAL, $copies);
     }
 
     private static function date_words($ymd) {
@@ -1557,7 +1559,9 @@ class RSL_Free_Agents {
     /**
      * People who joined through the league (a request, a pool invite, an
      * admin) get their captain's name and email, and the captain theirs —
-     * by email only; pages still show names only.
+     * by email only; pages still show names only. Neither email is copied
+     * to the extra addresses on the account (0.28.0, club decision, 7 Dec
+     * 2026: contact details move only between a player and their captain).
      */
     public static function mail_contact_swap($team, $user_ids, $dedupe_base) {
         $captain = RSL_Teams::captain($team->id);
@@ -1576,12 +1580,12 @@ class RSL_Free_Agents {
                     . ($captain && intval($captain->user_id) !== intval($uid) ? "Your captain is {$captain->display_name} — {$captain->user_email}. Say hi, and they'll add you to the team chat.\n\n" : '')
                     . ($clear['cleared'] ? '' : "Before your first game, pay your social rego (" . RSL_Rego::cost_words() . ") unless you're a full or life club member:\n" . (RSL_Rego::pay_url() ?: RSL_Portal::url()) . "\n\n")
                     . "Your team page: " . RSL_Public::team_url($team),
-                $dedupe_base . ':' . $uid);
+                $dedupe_base . ':' . $uid, false);
         }
         if ($captain && $names && !in_array(intval($captain->user_id), array_map('intval', $user_ids), true)) {
             self::mail($captain->user_id, 'New player' . (count($names) > 1 ? 's' : '') . ' for ' . $team->name,
                 (count($names) > 1 ? 'These players have' : 'This player has') . " joined {$team->name} through the league:\n\n- " . implode("\n- ", $names) . "\n\nPlease say hi and add them to your team chat. Their emails are for team contact only.",
-                $dedupe_base . ':cap');
+                $dedupe_base . ':cap', false);
         }
     }
 }

@@ -2988,6 +2988,7 @@ class RSL_Placement {
     /**
      * To a placed player [placed:{season}:{uid}:{team}]: team, captain's name and email, teammates' first names, dates, rego,
      * "Not for me". Keyed by team too: someone who steps back and is placed again on another team hears about that one.
+     * With the captain's email in it, never copied to extra addresses (0.28.0, club decision, 7 Dec 2026).
      */
     private static function mail_placed($uid, $team, $captain, $optout, $season) {
         $mates = array();
@@ -3004,12 +3005,13 @@ class RSL_Placement {
             . 'Your team pays the game fee (' . self::fee_words() . " a game) from its team balance — chip in with \"Pay my share\" on your league page.\n\n"
             . 'Not for you? You can step back at no cost until ' . self::day($optout) . " on your league page:\n" . RSL_Portal::url() . "\n\n"
             . 'Your team page: ' . RSL_Public::team_url($team);
-        return self::queued(RSL_Free_Agents::mail($uid, 'You\'re on ' . $team->name, $text, 'placed:' . $season . ':' . $uid . ':' . $team->id));
+        return self::queued(RSL_Free_Agents::mail($uid, 'You\'re on ' . $team->name, $text, 'placed:' . $season . ':' . $uid . ':' . $team->id, !$captain));
     }
 
     /**
      * To an existing team's captain [placed-team:{season}:{team}:{version}:{who}]: the new players' names and emails.
      * Keyed by who too, so a later confirm at the same draft version that adds someone else still tells the captain.
+     * Never copied to extra addresses (0.28.0, club decision, 7 Dec 2026: it lists other people's emails).
      */
     private static function mail_receiving_captain($team, $captain, $uids, $optout, $season, $version) {
         $who = array_map('intval', $uids);
@@ -3028,10 +3030,13 @@ class RSL_Placement {
             . "Please say hi and add them to your team chat. Their emails are for team contact only.\n"
             . 'Players placed by the league can step back at no cost until ' . self::day($optout) . " — we'll let you know if anyone does.\n\n"
             . "Your league page:\n" . RSL_Portal::url();
-        return self::queued(RSL_Free_Agents::mail($captain->user_id, 'New player' . (count($lines) > 1 ? 's' : '') . ' for ' . $team->name, $text, 'placed-team:' . $season . ':' . $team->id . ':' . $version . ':' . substr(md5(implode(',', $who)), 0, 12)));
+        return self::queued(RSL_Free_Agents::mail($captain->user_id, 'New player' . (count($lines) > 1 ? 's' : '') . ' for ' . $team->name, $text, 'placed-team:' . $season . ':' . $team->id . ':' . $version . ':' . substr(md5(implode(',', $who)), 0, 12), false));
     }
 
-    /** To a new team's captain [newcap:{team}]: the roster with emails, three jobs, a suggested share, the invite link. */
+    /**
+     * To a new team's captain [newcap:{team}]: the roster with emails, three jobs, a suggested share, the invite link.
+     * Never copied to extra addresses (0.28.0, club decision, 7 Dec 2026: it lists other people's emails).
+     */
     private static function mail_new_captain($team, $captain, $season, $volunteer) {
         $members = RSL_Teams::members($team->id);
         $lines = array();
@@ -3051,7 +3056,7 @@ class RSL_Placement {
             . self::rego_line($captain->user_id, $season) . ($d ? '' : '')
             . "Want to bring someone else? Share your team's invite link:\n" . RSL_Portal::invite_url($team) . "\n\n"
             . 'Your league page: ' . RSL_Portal::url() . "\nYour team page: " . RSL_Public::team_url($team);
-        return self::queued(RSL_Free_Agents::mail($captain->user_id, 'You\'re captain of ' . $team->name, $text, 'newcap:' . $team->id));
+        return self::queued(RSL_Free_Agents::mail($captain->user_id, 'You\'re captain of ' . $team->name, $text, 'newcap:' . $team->id, false));
     }
 
     /** To someone not placed [unplaced:{season}:{uid}]: why, not charged, first in line. */

@@ -16,23 +16,33 @@ the copies.
 
 League emails to a player or captain now ask for copies: the fixtures and
 ref jobs emails, invites, requests, joining and leaving, the free agent
-and placement emails, and a captain's application approved or declined.
-The league contacts' emails (the can't-make-it notice, placements ready, a
-placed player stepping back) never do, and neither does Send me a test on
-Social League → Emails. Mail to an address that is also a league contact
-address is never copied, so use a league address there, not a player's own.
+emails, the not placed email, and a captain's application approved or
+declined. The league contacts' emails (the can't-make-it notice,
+placements ready, a placed player stepping back) never do, and neither
+does Send me a test on Social League → Emails. Mail to an address that is
+also a league contact address is never copied, so use a league address
+there, not a player's own.
+
+An email with another person's contact details is never copied (club
+decision, 7 Dec 2026: contact details move only between a player and their
+own captain). That is the email a player gets on joining through the
+league or being placed, which names the captain and their email, and the
+captain's new player and new captain emails, which list the players'
+emails.
+
+Only an email to an account is copied, and only while the address it goes
+to is still that account's email. An email queued to an address alone,
+as the league contacts' mail is, never is.
 
 No league email has a link that acts without signing in. Its links go to
 the league page, a team page, Ref Jobs or the shop, and each needs the
 person signed in before anything happens. The captain's team invite link
-(in the approval email and the new captain email) is a code made for
-sharing, and joining with it still needs a signed-in, registered account,
-so a parent with a copy can do no more with it than anyone the captain
-shares it with.
+in the approval email is a code made for sharing, and joining with it
+still needs a signed-in, registered account, so a parent with a copy can
+do no more with it than anyone the captain shares it with.
 
-A copy also carries any contact details in the email: a player who joins
-through the league gets their captain's name and email, and the captain
-gets the player's.
+A copy that fails never marks the member's own email as failed, and its
+address never shows on Social League → Sent emails.
 
 Without the Club Manager, or on the plain text path, nothing changes.
 
@@ -42,8 +52,25 @@ Without the Club Manager, or on the plain text path, nothing changes.
   (default true) and `RSL_Admin_Emails::send_test()` passes false. The
   Club Manager's `TeamOversight_Email::send()` takes the header off before
   the email goes; an older Club Manager sends it on unread, as it does
-  `X-MURVC-Email`. `dev/tests/test-mail-copies.php` covers the headers,
-  and the copies themselves when the Club Manager makes them.
+  `X-MURVC-Email`.
+- Dev: schema 17 adds `outbox.copies` (tinyint, default 0, so a row
+  written while the upgrade runs, or before it, is never copied).
+  `queue()`, `letter()`, `RSL_Free_Agents::mail()` and `send_logged()`
+  take `$copies` (default true); `mail_contact_swap()` (both halves) and
+  placement's `mail_receiving_captain()` and `mail_new_captain()` pass
+  false, and `mail_placed()` passes false when it names the captain.
+  `drain()` asks for copies only for a row with `copies` 1 whose
+  `copies_allowed($to_email, $user_id)` is true: one address, still the
+  email of the row's account (`get_user_by('email')`), so a row queued by
+  address (user id 0) never is. `send_logged()` uses the same rule with
+  its `$user_id` and keeps the answer on its row, so Retry failed sends it
+  the same way. `note_failure()` keeps a `wp_mail_failed` error only when
+  its mail data's `to` holds one of `send_now()`'s own recipients.
+  `dev/tests/test-mail-copies.php` covers the headers, the stray failure,
+  the column through the real senders and `copies_allowed()`, and the
+  copies themselves when the Club Manager makes them (queued and drained,
+  by address, an address now another account's, `send_logged()`, a copy
+  that fails).
 
 ## Sent emails (0.27.0)
 

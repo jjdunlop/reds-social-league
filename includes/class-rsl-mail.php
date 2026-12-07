@@ -28,7 +28,10 @@
  * Copies to a member's extra addresses (0.28.0, club request, 7 Dec 2026): the club look's headers
  * carry COPIES_HEADER on mail to a player or captain, never on the league contacts' mail or an
  * Emails screen test, and the Club Manager (2.0.5) sends each extra address on that account its
- * own copy. The plain wp_mail() path asks for none.
+ * own copy. The plain wp_mail() path asks for none. Only mail to an account asks (copies_allowed():
+ * a row queued to an account whose email it still is; never one queued by address alone), and
+ * never an email with another person's contact details (club decision, 7 Dec 2026: queue(),
+ * letter() and send_logged() take $copies false, kept on the row as outbox.copies, schema 17).
  */
 
 if (!defined('ABSPATH')) {
@@ -100,13 +103,18 @@ class RSL_Mail {
 
     /** The last send_now() failure message, for the outbox row ('' after a success). */
     private static $last_error = '';
+    /** The send_now() call's own recipients, lower-cased: note_failure() records only their failures, never a copy's. */
+    private static $main_to = array();
 
     /**
      * Queue one email. $to is a user id or an email address. Returns the row
      * id, 0 when it was already queued (same dedupe key), or WP_Error.
-     * $priority (PRIORITY_*) is written only once the schema has the column.
+     * $priority (PRIORITY_*) and $copies (0.28.0: false for an email with
+     * another person's contact details, which is never copied) are written
+     * only once the schema has their columns; a row without copies is never
+     * copied. Only a row queued to an account (a user id) is ever copied.
      */
-    public static function queue($to, $subject, $body, $dedupe, $priority = self::PRIORITY_NORMAL) {
+    public static function queue($to, $subject, $body, $dedupe, $priority = self::PRIORITY_NORMAL, $copies = true) {
         global $wpdb;
         $user_id = null;
         if (is_numeric($to)) {
@@ -131,8 +139,8 @@ class RSL_Mail {
         }
         if (RSL_Database::schema_current()) {
             $done = $wpdb->query($wpdb->prepare(
-                "INSERT IGNORE INTO " . RSL_Database::table('outbox') . " (user_id, to_email, subject, body, dedupe, priority, created_at) VALUES (%d, %s, %s, %s, %s, %d, %s)",
-                (int) $user_id, $email, wp_strip_all_tags(substr($subject, 0, 255)), $body, $dedupe, max(-1, min(1, intval($priority))), current_time('mysql')
+                "INSERT IGNORE INTO " . RSL_Database::table('outbox') . " (user_id, to_email, subject, body, dedupe, priority, copies, created_at) VALUES (%d, %s, %s, %s, %s, %d, %d, %s)",
+                (int) $user_id, $email, wp_strip_all_tags(substr($subject, 0, 255)), $body, $dedupe, max(-1, min(1, intval($priority))), $copies ? 1 : 0, current_time('mysql')
             ));
         } else {
             $done = $wpdb->query($wpdb->prepare(
@@ -206,7 +214,9 @@ class RSL_Mail {
                 if (!$claimed) {
                     continue;
                 }
-                if (self::send_now($row->to_email, $row->subject, $row->body)) {
+                // Copies (0.28.0) only for a row marked for them, queued to an account whose email it still is.
+                $copies = !empty($row->copies) && self::copies_allowed($row->to_email, isset($row->user_id) ? $row->user_id : 0);
+                if (self::send_now($row->to_email, $row->subject, $row->body, $copies)) {
                     $wpdb->update($table, array('sent_at' => current_time('mysql'), 'last_error' => ''), array('id' => $row->id));
                     $sent++;
                     $in_a_row = 0;
@@ -343,10 +353,11 @@ class RSL_Mail {
 
     /**
      * Queue one letter to an account: "Hi {first name}," above the text and "— Reds Social League"
-     * below it (the ONE home of the league's greeting and sign-off). Returns as queue().
+     * below it (the ONE home of the league's greeting and sign-off). $copies as queue(). Returns as
+     * queue().
      */
-    public static function letter($user_id, $subject, $text, $dedupe, $priority = self::PRIORITY_NORMAL) {
-        return self::queue($user_id, $subject, self::letter_text(RSL_Free_Agents::greeting_name($user_id), $text), $dedupe, $priority);
+    public static function letter($user_id, $subject, $text, $dedupe, $priority = self::PRIORITY_NORMAL, $copies = true) {
+        return self::queue($user_id, $subject, self::letter_text(RSL_Free_Agents::greeting_name($user_id), $text), $dedupe, $priority, $copies);
     }
 
     /** A letter's whole text for a first name (pure). */
@@ -354,8 +365,35 @@ class RSL_Mail {
         return 'Hi ' . $first_name . ",\n\n" . $text . "\n\n— Reds Social League\n";
     }
 
+    /**
+     * wp_mail_failed during send_now(): kept only when the failed message's 'to' holds one of the
+     * call's own recipients (0.28.0), so a copy to an extra address that fails never becomes the
+     * row's error (nor shows that address in the log).
+     */
     public static function note_failure($error) {
-        self::$last_error = is_wp_error($error) ? $error->get_error_message() : 'Mail failed';
+        if (!is_wp_error($error)) {
+            return;
+        }
+        $data = $error->get_error_data();
+        if (!is_array($data) || !isset($data['to']) || !array_intersect(array_map('strtolower', self::recipients($data['to'])), self::$main_to)) {
+            return;
+        }
+        self::$last_error = $error->get_error_message();
+    }
+
+    /**
+     * May an email to $to ask for copies (0.28.0)? Only when it goes to one address that is still
+     * the email of account $user_id: mail by address alone, or to an address that has since become
+     * someone else's, never is.
+     */
+    public static function copies_allowed($to, $user_id) {
+        $user_id = intval($user_id);
+        $recipients = self::recipients($to);
+        if ($user_id <= 0 || count($recipients) !== 1) {
+            return false;
+        }
+        $user = get_user_by('email', $recipients[0]);
+        return $user && intval($user->ID) === $user_id;
     }
 
     // ------------------------------------------------------------------
@@ -378,11 +416,15 @@ class RSL_Mail {
      * Send one email now: the club look when available, else wp_mail()
      * plain text exactly as before. $to is an address or an array of them.
      * $copies false asks for no copies to extra addresses (0.28.0: the
-     * Emails screen's test send). Never throws: false on failure, with the
-     * reason in last_error().
+     * Emails screen's test send; drain() and send_logged() pass what
+     * copies_allowed() and the row say). Never throws: false on failure,
+     * with the reason in last_error(), which is only ever this email's own
+     * failure, never a copy's (note_failure()).
      */
     public static function send_now($to, $subject, $body, $copies = true) {
         self::$last_error = '';
+        $was_main = self::$main_to;
+        self::$main_to = array_map('strtolower', self::recipients($to));
         add_action('wp_mail_failed', array(__CLASS__, 'note_failure'));
         try {
             if (self::club_look_available()) {
@@ -399,6 +441,7 @@ class RSL_Mail {
             self::$last_error = 'Mail failed: ' . $t->getMessage();
         }
         remove_action('wp_mail_failed', array(__CLASS__, 'note_failure'));
+        self::$main_to = $was_main;
         if (!$ok && self::$last_error === '') {
             self::$last_error = 'wp_mail returned false';
         }
@@ -677,13 +720,16 @@ class RSL_Mail {
      * Send one email now and keep it in the outbox, so the log has the few emails sent straight
      * away (a captain's application decided, an email invite, the league contacts' can't-make-it
      * notice): kept as sent, or as failed with its reason, which Retry failed sends again. $kind
-     * ends its key's 'sent:' start (KINDS). Returns as send_now(); keeping the row never changes
-     * whether the email went.
+     * ends its key's 'sent:' start (KINDS). Copies (0.28.0) only when $copies and the email goes to
+     * account $user_id's own address (copies_allowed()); pass $copies false for an email with another
+     * person's contact details. The row keeps that, so Retry failed sends it the same way. Returns as
+     * send_now(); keeping the row never changes whether the email went.
      */
-    public static function send_logged($to, $subject, $body, $user_id, $kind) {
-        $ok = self::send_now($to, $subject, $body);
+    public static function send_logged($to, $subject, $body, $user_id, $kind, $copies = true) {
+        $copies = $copies && self::copies_allowed($to, $user_id);
+        $ok = self::send_now($to, $subject, $body, $copies);
         try {
-            self::record($to, $subject, $body, $user_id, 'sent:' . sanitize_key($kind) . ':' . wp_generate_uuid4(), $ok);
+            self::record($to, $subject, $body, $user_id, 'sent:' . sanitize_key($kind) . ':' . wp_generate_uuid4(), $ok, $copies);
         } catch (Throwable $t) {
             // The email went (or didn't) either way.
         }
@@ -691,14 +737,14 @@ class RSL_Mail {
     }
 
     /** One row for an email already tried (send_logged()): its id, or 0. */
-    private static function record($to, $subject, $body, $user_id, $dedupe, $ok) {
+    private static function record($to, $subject, $body, $user_id, $dedupe, $ok, $copies = false) {
         global $wpdb;
         $address = implode(', ', self::recipients($to));
         if ($address === '') {
             return 0;
         }
         $now = current_time('mysql');
-        $done = $wpdb->insert(RSL_Database::table('outbox'), array(
+        $row = array(
             'user_id' => (int) $user_id,
             'to_email' => function_exists('mb_strcut') ? mb_strcut($address, 0, 255, 'UTF-8') : substr($address, 0, 255),
             'subject' => wp_strip_all_tags(substr((string) $subject, 0, 255)),
@@ -708,7 +754,11 @@ class RSL_Mail {
             'sent_at' => $ok ? $now : null,
             'attempts' => $ok ? 1 : self::MAX_ATTEMPTS,
             'last_error' => $ok ? '' : substr(self::$last_error !== '' ? self::$last_error : 'wp_mail returned false', 0, 255),
-        ));
+        );
+        if (RSL_Database::schema_current()) {
+            $row['copies'] = $copies ? 1 : 0; // the column is there (schema 17)
+        }
+        $done = $wpdb->insert(RSL_Database::table('outbox'), $row);
         return $done ? (int) $wpdb->insert_id : 0;
     }
 

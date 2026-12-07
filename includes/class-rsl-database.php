@@ -12,7 +12,7 @@ if (!defined('ABSPATH')) {
 class RSL_Database {
 
     /** Bump when the schema changes; maybe_upgrade() re-runs install(). */
-    const SCHEMA_VERSION = '16';
+    const SCHEMA_VERSION = '17';
     const SCHEMA_OPTION = 'rsl_schema_version';
     const UPGRADE_LOCK = 'rsl_upgrade_lock';
 
@@ -220,7 +220,11 @@ class RSL_Database {
         // UNIQUE — queueing the same message twice is a no-op. priority
         // (schema 15, 0.24.0): the sending order, higher first (RSL_Mail::
         // PRIORITY_*); written and read only once schema_current() is true.
-        // Not an account id.
+        // Not an account id. copies (schema 17, 0.28.0): 1 when the email may
+        // be copied to the extra addresses on the account it goes to, 0 when
+        // it carries another person's contact details. Written only once
+        // schema_current() is true; the default is 0, so a row written while
+        // the upgrade runs, or before it, is never copied.
         dbDelta("CREATE TABLE " . self::table('outbox') . " (
             id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
             user_id bigint(20) unsigned DEFAULT NULL,
@@ -233,6 +237,7 @@ class RSL_Database {
             attempts tinyint(3) unsigned NOT NULL DEFAULT 0,
             priority tinyint(4) NOT NULL DEFAULT 0,
             last_error varchar(255) NOT NULL DEFAULT '',
+            copies tinyint(1) NOT NULL DEFAULT 0,
             PRIMARY KEY  (id),
             UNIQUE KEY dedupe (dedupe),
             KEY pending (sent_at, attempts)
