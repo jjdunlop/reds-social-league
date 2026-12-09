@@ -14,7 +14,8 @@
  * the league's switch off (rsl_club_follow_available) everything is as 0.28.0 (months from
  * payment, nothing follows, a refund only flags the grant for review); the backfill's dry run
  * writes nothing and lists each grant, applied it makes the grant follow and moves it, applied
- * twice the second run changes nothing. A source check: no league file names the Club Manager's
+ * twice the second run changes nothing; a yearly rego removed while its club grant's lock is held
+ * (busy) is ended by the next hourly run. A source check: no league file names the Club Manager's
  * tables. Without the Club Manager's follow() the parts that need it print SKIP and the rest
  * checks the league is as 0.28.0.
  *
@@ -339,6 +340,29 @@ try {
         $s_lines = $lines('membership_followed', $S);
         RSL_Rego::follow_hourly();
         $check('...a second run changes nothing and writes no line', $follows($grant($I5[0]), $today, $day(88)) && $lines('membership_followed', $S) === $s_lines && $lines('membership_follow_left', $H) === 1);
+
+        // ------------------------------------------------------------ a busy answer in revoke() (0.29.0 check)
+        $Y = $mk('busy');
+        list($O10, $I10) = $make_order($Y, array(array($YEAR, '')));
+        $set_status($O10, 'processing');
+        $gb = $grant($I10[0]);
+        $lock = new wpdb(DB_USER, DB_PASSWORD, DB_NAME, DB_HOST);
+        try {
+            $got = (string) $lock->get_var($lock->prepare('SELECT GET_LOCK(%s, 0)', $M::FOLLOW_LOCK_PREFIX . intval($gb->id)));
+            $done10 = RSL_Rego::revoke($row($I10[0])->id, 'Removed');
+            $still = $grant($I10[0]);
+        } finally {
+            $lock->query('SELECT RELEASE_ALL_LOCKS()');
+            $lock->close();
+        }
+        $check('a yearly rego removed while its club grant is busy (another connection holds its lock): the grant still runs to its end', $got === '1' && $done10 === true
+            && $follows($still, $today, $after($today, '+1 year -1 day')), $dates($still));
+        $moved10 = RSL_Rego::follow_hourly();
+        $g = $grant($I10[0]);
+        $check('...the next hourly run ends it, though a yearly rego has no season pass', $moved10 >= 1 && $follows($g, $today, $day(-1)) && $lines('membership_followed', $Y) === 1, $moved10 . ' moved, ' . $dates($g));
+        $y_lines = $lines('membership_followed', $Y);
+        RSL_Rego::follow_hourly();
+        $check('...and the run after that leaves it alone', $follows($grant($I10[0]), $today, $day(-1)) && $lines('membership_followed', $Y) === $y_lines);
 
         // ------------------------------------------------------------ as 0.28.0 (the switch off)
         add_filter('rsl_club_follow_available', $off);

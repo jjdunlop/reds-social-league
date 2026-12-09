@@ -48,7 +48,10 @@ order O: now START..END -> START..END`, ids and dates only), and
   `TeamOversight_Memberships::follow()` on the grant with the row's
   `order_item_id` (found with `grant_for_order_item()`), after `revoke()`
   and (reviving) `restore_cancelled()`; `follow_hourly()` on `rsl_hourly`
-  does it for every season rego of a season not finished.
+  does it for every season rego of a season not finished, then for any
+  other rego line whose club grant still follows and runs but isn't at
+  `club_window()`'s dates (a yearly rego, or a season that has finished,
+  whose refund met a busy grant has no other next event).
   `club_follows()` is the one check for Club Manager 2.1.2 (the filter
   `rsl_club_follow_available` can only switch it off, for tests). The
   league writes none of the Club Manager's tables. No schema change.

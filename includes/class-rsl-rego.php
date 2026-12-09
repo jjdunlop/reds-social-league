@@ -1213,8 +1213,11 @@ class RSL_Rego {
     /**
      * rsl_hourly: every season rego (with an order line) of a season not finished moves its
      * club grant to the season's dates as they are now, so a season moved later lines up
-     * within the hour. A grant that doesn't follow (changed by hand) is left as it is.
-     * Returns how many moved.
+     * within the hour. Then (0.29.0 check) every other rego line whose club grant still
+     * follows and runs, when the grant's dates aren't what club_window() gives: a yearly rego
+     * or a season rego of a finished season has no next event to try again after revoke()'s
+     * follow answered busy. One that already matches is skipped without the lock. A grant that
+     * doesn't follow (changed by hand) is left as it is. Returns how many moved.
      */
     public static function follow_hourly() {
         global $wpdb;
@@ -1224,15 +1227,40 @@ class RSL_Rego {
         $table = RSL_Database::table('regos');
         $today = current_time('Y-m-d');
         $moved = 0;
+        $done = array();
         foreach ((array) $wpdb->get_col("SELECT DISTINCT season FROM $table WHERE season <> '' AND order_item_id > 0") as $season) {
             $s = RSL_Seasons::is_valid($season) ? RSL_Seasons::span($season) : null;
             if (!$s || $s['end'] < $today) {
                 continue; // finished
             }
             foreach ((array) $wpdb->get_results($wpdb->prepare("SELECT * FROM $table WHERE season = %s AND order_item_id > 0 ORDER BY id", $season)) as $row) {
+                $done[intval($row->id)] = true;
                 if (self::follow_club($row, 'Social League season dates') === 'moved') {
                     $moved++;
                 }
+            }
+        }
+        if (!method_exists('TeamOversight_Memberships', 'has_follow_columns') || !TeamOversight_Memberships::has_follow_columns()) {
+            return $moved;
+        }
+        $grants = $wpdb->prefix . 'team_memberships';
+        $rows = $wpdb->get_results($wpdb->prepare("
+            SELECT r.*, m.start_date AS club_start, m.end_date AS club_end
+            FROM $table r JOIN $grants m ON m.order_item_id = r.order_item_id
+            WHERE r.order_item_id > 0 AND m.follow_start IS NOT NULL AND m.follow_end IS NOT NULL
+            AND m.end_date >= %s AND m.end_date >= m.start_date
+            ORDER BY r.id
+        ", $today));
+        foreach ((array) $rows as $row) {
+            if (isset($done[intval($row->id)])) {
+                continue;
+            }
+            $window = self::club_window($row);
+            if ($window && $window[0] === (string) $row->club_start && $window[1] === (string) $row->club_end) {
+                continue; // already what the rego gives
+            }
+            if (self::follow_club($row, 'the hourly check of the Social League regos') === 'moved') {
+                $moved++;
             }
         }
         return $moved;
