@@ -16,6 +16,10 @@
  * The chosen season rides on the add-to-cart (SEASON_ARG), the cart line
  * (CART_SEASON) and the order line (SEASON_META). Clearance for playing in
  * a season goes through clearance_for(), so a season rego paid ahead counts.
+ *
+ * The associate club membership a paid rego gives (the Club Manager's
+ * product rule) follows the rego with Club Manager 2.1.2 (0.29.0):
+ * club_window() is its dates, and the Club Manager's follow() moves it.
  */
 
 if (!defined('ABSPATH')) {
@@ -38,9 +42,10 @@ class RSL_Rego {
 
     public function __construct() {
         // One argument only: WooCommerce passes the order object second, which must never
-        // reach on_order_paid()'s $from_scan.
-        add_action('woocommerce_order_status_processing', array(__CLASS__, 'on_order_paid'));
-        add_action('woocommerce_order_status_completed', array(__CLASS__, 'on_order_paid'));
+        // reach on_order_paid()'s $from_scan. Priority 5 (0.29.0): the rego row exists before the
+        // Club Manager makes its grant at 10, so club_line_window() reads the row's dates.
+        add_action('woocommerce_order_status_processing', array(__CLASS__, 'on_order_paid'), 5);
+        add_action('woocommerce_order_status_completed', array(__CLASS__, 'on_order_paid'), 5);
         add_action('woocommerce_order_refunded', array(__CLASS__, 'on_order_refunded'), 10, 2);
         add_action('woocommerce_order_status_refunded', array(__CLASS__, 'on_order_reversed'));
         add_action('woocommerce_order_status_cancelled', array(__CLASS__, 'on_order_reversed'));
@@ -55,6 +60,9 @@ class RSL_Rego {
         add_action('woocommerce_check_cart_items', array(__CLASS__, 'check_cart'));
         add_action('woocommerce_checkout_create_order_line_item', array(__CLASS__, 'tag_order_item'), 10, 3);
         add_filter('woocommerce_order_item_get_formatted_meta_data', array(__CLASS__, 'show_season_on_order'), 10, 2);
+        // The club membership a rego gives follows the rego (0.29.0, with Club Manager 2.1.2).
+        add_filter('team_oversight_line_grant_window', array(__CLASS__, 'club_line_window'), 10, 5);
+        add_action('rsl_hourly', array(__CLASS__, 'follow_hourly'));
     }
 
     // ------------------------------------------------------------------
@@ -506,6 +514,8 @@ class RSL_Rego {
         }
         $note = self::note_add($g->note, $why . ' ' . date('j M Y', strtotime($today)));
         $wpdb->update(RSL_Database::table('regos'), array('end_date' => $end, 'note' => $note), array('id' => $g->id));
+        // 0.29.0: the club membership its order line gave ends with it (Club Manager 2.1.2).
+        self::follow_club(self::get($g->id), 'Social League rego ended (' . strtolower($why) . ')');
         return true;
     }
 
@@ -995,6 +1005,8 @@ class RSL_Rego {
         }
         $note = self::note_add($g->note, 'Order paid again ' . date('j M Y', strtotime(current_time('Y-m-d'))));
         $wpdb->update(RSL_Database::table('regos'), array('end_date' => $end, 'note' => $note), array('id' => $g->id));
+        // 0.29.0: the club membership comes back with it (an ended grant too: $revive).
+        self::follow_club(self::get($g->id), 'Social League rego given back (the order is paid again)', true);
         RSL_Payments::order_note($order, 'Social League: social rego given back (the order is paid again) — ' . date('j M Y', strtotime($g->start_date)) . ' – ' . date('j M Y', strtotime($end)) . '.');
     }
 
@@ -1047,6 +1059,236 @@ class RSL_Rego {
                 RSL_Payments::order_note($order, 'Social League: social rego ended (' . strtolower($why) . ').');
             }
         }
+    }
+
+    // ------------------------------------------------------------------
+    // The club membership a rego gives (0.29.0, club decision 9 Dec 2026)
+    // ------------------------------------------------------------------
+    //
+    // With Club Manager 2.1.2 the associate membership a paid rego line gives
+    // covers what the rego covers and moves with it: the Club Manager asks
+    // club_line_window() for the grant's dates when it makes the grant (this
+    // plugin's on_order_paid() runs first, at 5), and follow_club() moves the
+    // grant after revoke(), restore_cancelled() and in the hourly job. The
+    // Club Manager's TeamOversight_Memberships::follow() is the only writer:
+    // nothing here writes its tables. A rego added by hand (no order line)
+    // gives no club membership. Without follow() nothing changes (0.28.0).
+
+    const CLUB_LEAD_DAYS = 7;   // a season rego's membership starts this many days before the first night ...
+    const CLUB_TAIL_DAYS = 28;  // ... and ends this many days after the last (the Club Manager's club program rule)
+
+    /**
+     * Club Manager 2.1.2 is there (TeamOversight_Memberships::follow() and its read
+     * API). The filter can only switch it off (tests simulate an older Club Manager).
+     */
+    public static function club_follows() {
+        return class_exists('TeamOversight_Memberships') && method_exists('TeamOversight_Memberships', 'follow')
+            && method_exists('TeamOversight_Memberships', 'grant_for_order_item')
+            && (bool) apply_filters('rsl_club_follow_available', true);
+    }
+
+    private static function club_day($ymd, $days) {
+        return date('Y-m-d', strtotime($ymd . ' ' . ($days < 0 ? '-' : '+') . abs(intval($days)) . ' days'));
+    }
+
+    private static function club_ymd($value) {
+        $value = substr((string) $value, 0, 10);
+        return preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $value, $m) && checkdate(intval($m[2]), intval($m[3]), intval($m[1])) ? $value : '';
+    }
+
+    /**
+     * The club membership dates a rego row gives: array(start, end), or null when it covers
+     * nothing now (removed, or a season rego cut short by a refund, a cancellation or an
+     * admin). Pure apart from the season's dates.
+     *  - A yearly rego (season ''): the row's own start_date and end_date.
+     *  - A season rego paid before its season started (the row starts on the first night, or was
+     *    made before it): from CLUB_LEAD_DAYS before the season's first night to CLUB_TAIL_DAYS
+     *    after its last (RSL_Seasons::span(), as the dates are now; a season with no dates: its
+     *    quarter), as the Club Manager's programs. Paid once the season had started: from the
+     *    row's start (the payment date) to the same end.
+     * A season row whose season can't be read, or whose window would end before it starts (the
+     * season's dates moved to before the purchase), gives the row's own dates.
+     */
+    public static function club_window($row) {
+        if (!$row || !isset($row->start_date, $row->end_date) || self::is_removed($row)) {
+            return null;
+        }
+        $season = isset($row->season) ? (string) $row->season : '';
+        if ($season === '') {
+            return array((string) $row->start_date, (string) $row->end_date);
+        }
+        $granted = !empty($row->granted_end) ? $row->granted_end : $row->end_date;
+        if ($row->end_date < $granted) {
+            return null; // cut short: it never counts again
+        }
+        $s = RSL_Seasons::is_valid($season) ? RSL_Seasons::span($season) : null;
+        if (!$s) {
+            return array((string) $row->start_date, (string) $row->end_date);
+        }
+        $made = self::club_ymd(isset($row->created_at) ? $row->created_at : '');
+        $before = $row->start_date <= $s['start'] || ($made !== '' && $made < $s['start']);
+        $start = $before ? self::club_day($s['start'], -self::CLUB_LEAD_DAYS) : (string) $row->start_date;
+        $end = self::club_day($s['end'], self::CLUB_TAIL_DAYS);
+        if ($start > $end) {
+            return array((string) $row->start_date, (string) $row->end_date);
+        }
+        return array($start, $end);
+    }
+
+    /**
+     * The Club Manager's team_oversight_line_grant_window filter (2.1.2): what a paid order
+     * line gives as a club membership. A line of the team top-up product: false (no
+     * membership, whatever its category). A rego line: its row's club_window() (the row is
+     * there: on_order_paid() runs at 5), false when the row covers nothing; with no row,
+     * worked out as grant() would have made it (false when it would have given none). Any
+     * other line: $value as it came.
+     */
+    public static function club_line_window($value, $item = null, $order = null, $mapping = null, $paid_ymd = '') {
+        global $wpdb;
+        if (!self::club_follows() || !is_object($item) || !is_callable(array($item, 'get_product_id'))) {
+            return $value;
+        }
+        $topup = class_exists('RSL_Payments') ? RSL_Payments::product_id() : 0;
+        $variation = is_callable(array($item, 'get_variation_id')) ? intval($item->get_variation_id()) : 0;
+        if ($topup > 0 && (intval($item->get_product_id()) === $topup || $variation === $topup)) {
+            return false;
+        }
+        $kind = self::item_kind($item);
+        if ($kind === '') {
+            return $value;
+        }
+        $item_id = is_callable(array($item, 'get_id')) ? intval($item->get_id()) : 0;
+        $row = $item_id ? $wpdb->get_row($wpdb->prepare("SELECT * FROM " . RSL_Database::table('regos') . " WHERE order_item_id = %d", $item_id)) : null;
+        if (!$row) {
+            $row = self::club_row_as_granted($kind, $item, $order, self::club_ymd($paid_ymd));
+        }
+        $window = $row ? self::club_window($row) : null;
+        return $window ? $window : false;
+    }
+
+    /** No rego row for a paid line: the row grant() would make, as an object (not saved), or null when it would give none. */
+    private static function club_row_as_granted($kind, $item, $order, $paid_ymd) {
+        $paid_ymd = $paid_ymd !== '' ? $paid_ymd : current_time('Y-m-d');
+        $customer = ($order && is_callable(array($order, 'get_customer_id'))) ? intval($order->get_customer_id()) : 0;
+        if ($kind === 'season') {
+            $season = (string) $item->get_meta(self::SEASON_META);
+            if (!RSL_Seasons::is_valid($season)) {
+                $season = RSL_Seasons::signup(); // as on_order_paid() does on a live payment
+            }
+            $s = RSL_Seasons::is_valid($season) ? RSL_Seasons::span($season) : null;
+            if (!$s || max($s['start'], $paid_ymd) > $s['end']) {
+                return null; // finished before it was paid: no rego
+            }
+            return (object) array('start_date' => max($s['start'], $paid_ymd), 'end_date' => $s['end'], 'granted_end' => $s['end'],
+                'season' => $season, 'created_at' => $paid_ymd . ' 00:00:00');
+        }
+        $start = $paid_ymd;
+        $running = $customer ? self::rego_valid_until($customer, $start) : null;
+        if ($running) {
+            $start = date('Y-m-d', strtotime($running . ' +1 day'));
+        }
+        return (object) array('start_date' => $start, 'end_date' => date('Y-m-d', strtotime($start . ' +1 year -1 day')), 'granted_end' => '',
+            'season' => '', 'created_at' => $paid_ymd . ' 00:00:00');
+    }
+
+    /**
+     * Move the club grant a rego row's order line gave to the row's club_window() (nothing
+     * booked when it covers nothing) through TeamOversight_Memberships::follow(). $revive: the
+     * rego was given back (an ended grant comes back). Returns follow()'s answer, or '' when
+     * there is nothing to do (no Club Manager 2.1.2, a rego added by hand, no club grant, or one
+     * that doesn't follow).
+     */
+    public static function follow_club($row, $why, $revive = false) {
+        if (!$row || empty($row->order_item_id) || !self::club_follows()) {
+            return '';
+        }
+        $grant = TeamOversight_Memberships::grant_for_order_item(intval($row->order_item_id));
+        if (!$grant || $grant->follow_start === null || $grant->follow_end === null) {
+            return '';
+        }
+        $window = self::club_window($row);
+        return TeamOversight_Memberships::follow(intval($grant->id), $window ? $window[0] : null, $window ? $window[1] : null, $why, $revive === true);
+    }
+
+    /**
+     * rsl_hourly: every season rego (with an order line) of a season not finished moves its
+     * club grant to the season's dates as they are now, so a season moved later lines up
+     * within the hour. A grant that doesn't follow (changed by hand) is left as it is.
+     * Returns how many moved.
+     */
+    public static function follow_hourly() {
+        global $wpdb;
+        if (!self::club_follows() || !RSL_Database::schema_current()) {
+            return 0;
+        }
+        $table = RSL_Database::table('regos');
+        $today = current_time('Y-m-d');
+        $moved = 0;
+        foreach ((array) $wpdb->get_col("SELECT DISTINCT season FROM $table WHERE season <> '' AND order_item_id > 0") as $season) {
+            $s = RSL_Seasons::is_valid($season) ? RSL_Seasons::span($season) : null;
+            if (!$s || $s['end'] < $today) {
+                continue; // finished
+            }
+            foreach ((array) $wpdb->get_results($wpdb->prepare("SELECT * FROM $table WHERE season = %s AND order_item_id > 0 ORDER BY id", $season)) as $row) {
+                if (self::follow_club($row, 'Social League season dates') === 'moved') {
+                    $moved++;
+                }
+            }
+        }
+        return $moved;
+    }
+
+    /**
+     * 0.29.0 backfill, run by wp eval with the club's go (the league has no WP-CLI commands):
+     * every rego row with an order line whose club grant is still running and doesn't follow
+     * yet. The dry run ($apply false) writes nothing and lists each one, ids and dates only:
+     * "rego R grant G order O: now START..END -> START..END". Applied: the Club Manager's
+     * follow_adopt() (the grant's follow columns set to its current dates) then follow() to
+     * club_window(). Idempotent: a grant it took follows, and one it took and that was then
+     * changed by hand is never taken again. $only (rego ids) limits it to those rows (the
+     * tests). Returns array(lines, grants, adopted, moved, same, left, busy).
+     */
+    public static function follow_backfill($apply = false, $only = array()) {
+        global $wpdb;
+        $report = array('lines' => array(), 'grants' => 0, 'adopted' => 0, 'moved' => 0, 'same' => 0, 'left' => 0, 'busy' => 0);
+        if (!self::club_follows() || !method_exists('TeamOversight_Memberships', 'follow_adopt') || !method_exists('TeamOversight_Memberships', 'followed_dates')) {
+            $report['lines'][] = 'Nothing to do: this needs Club Manager 2.1.2.';
+            return $report;
+        }
+        $only = array_values(array_filter(array_map('intval', (array) $only)));
+        $rows = $wpdb->get_results("SELECT * FROM " . RSL_Database::table('regos') . " WHERE order_item_id > 0" . ($only ? ' AND id IN (' . implode(',', $only) . ')' : '') . " ORDER BY id");
+        $today = current_time('Y-m-d');
+        $adopted = get_option(TeamOversight_Memberships::FOLLOW_ADOPTED_OPTION, array());
+        $adopted = is_array($adopted) ? array_map('intval', $adopted) : array();
+        foreach ((array) $rows as $row) {
+            $grant = TeamOversight_Memberships::grant_for_order_item(intval($row->order_item_id));
+            if (!$grant || $grant->end_date < $today || $grant->follow_start !== null || $grant->follow_end !== null || in_array(intval($grant->id), $adopted, true)) {
+                continue; // no club grant, ended, already following, or taken before and changed by hand since
+            }
+            $report['grants']++;
+            $window = self::club_window($row);
+            list($after_start, $after_end) = TeamOversight_Memberships::followed_dates($grant->start_date, $grant->end_date, $window, $today);
+            $head = 'rego ' . intval($row->id) . ' grant ' . intval($grant->id) . ' order ' . intval($row->order_id) . ': now ' . $grant->start_date . '..' . $grant->end_date . ' -> ';
+            if (!$apply) {
+                $report['lines'][] = $head . $after_start . '..' . $after_end;
+                continue;
+            }
+            $took = TeamOversight_Memberships::follow_adopt(intval($grant->id));
+            if ($took !== 'adopted') {
+                $report[$took === 'busy' ? 'busy' : 'left']++;
+                $report['lines'][] = $head . 'unchanged (' . $took . ')';
+                continue;
+            }
+            $report['adopted']++;
+            $result = TeamOversight_Memberships::follow(intval($grant->id), $window ? $window[0] : null, $window ? $window[1] : null, 'the Social League rego, when it started following it');
+            $report[isset($report[$result]) ? $result : 'left']++;
+            $now = TeamOversight_Memberships::grant_for_order_item(intval($row->order_item_id));
+            $report['lines'][] = $head . ($now ? $now->start_date . '..' . $now->end_date : '?') . ' (' . $result . ')';
+        }
+        if (!$report['lines']) {
+            $report['lines'][] = 'No Social League rego grant to backfill.';
+        }
+        return $report;
     }
 
     /**

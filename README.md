@@ -6,6 +6,53 @@ nights, automatic fixtures, results, ratings and ladders, referees and a
 live scoreboard, and team balances. Still to come: the sub list and
 finals (see `CLAUDE.md`).
 
+## The club membership follows the rego (0.29.0)
+
+Club decision, 9 Dec 2026. A paid rego gives an associate club membership
+(the Club Manager's product rule). With Club Manager 2.1.2 that membership
+now covers what the rego covers, as every club program's does:
+
+- A season rego paid before the season starts: from 7 days before its
+  first game night to 28 days after its last, finals night included.
+  Paid once the season has started, it starts on the payment date.
+- A yearly rego: exactly the rego's own dates, so one bought while another
+  runs starts the day after that one ends.
+- A refund, a cancelled order or a league admin's remove ends the
+  membership with the rego; the order paid again brings both back.
+- Moving a season's last night later moves its regos' memberships within
+  the hour (the hourly job). A membership the committee changed by hand
+  stays as they set it.
+- A team top-up never gives a membership, whatever its category.
+- A rego added by hand on Social League → Registration still gives no
+  club membership.
+
+The Club Manager writes every membership change and logs each one on
+Club Membership → Logs (*Membership moved with bookings*). Without Club
+Manager 2.1.2 nothing changes.
+
+Memberships given before 0.29.0 don't move by themselves. The backfill is
+run by hand after a dry run: `wp eval
+'print_r(RSL_Rego::follow_backfill(false));'` lists each rego whose club
+membership still runs, with its dates now and after (`rego R grant G
+order O: now START..END -> START..END`, ids and dates only), and
+`follow_backfill(true)` applies it. Running it again changes nothing.
+
+- Dev: `on_order_paid()` hooks at priority 5, so the rego row is there
+  when the Club Manager makes its grant at 10. `club_window($row)` is the
+  one rule for a rego's club dates (null for a removed row or a season row
+  cut short). `club_line_window()` answers the Club Manager's
+  `team_oversight_line_grant_window` filter: the top-up's line `false`, a
+  rego line its row's window (worked out as `grant()` would when the row
+  isn't there, `false` when it would give none), anything else unchanged.
+  `follow_club($row, $why, $revive)` calls
+  `TeamOversight_Memberships::follow()` on the grant with the row's
+  `order_item_id` (found with `grant_for_order_item()`), after `revoke()`
+  and (reviving) `restore_cancelled()`; `follow_hourly()` on `rsl_hourly`
+  does it for every season rego of a season not finished.
+  `club_follows()` is the one check for Club Manager 2.1.2 (the filter
+  `rsl_club_follow_available` can only switch it off, for tests). The
+  league writes none of the Club Manager's tables. No schema change.
+
 ## Copies to a member's extra addresses (0.28.0)
 
 Club request, 7 Dec 2026. A member can add up to two extra email

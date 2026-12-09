@@ -31,6 +31,9 @@ $check = function ($label, $ok, $detail = '') use (&$fails) {
     if (!$ok) { $fails++; }
     echo ($ok ? "OK: $label\n" : "FAIL: $label" . ($detail !== '' ? " — $detail" : '') . "\n");
 };
+// The rego's paid hook priority (5 since 0.29.0, 10 before): taken off and put back at that priority.
+$paid_priority = has_action('woocommerce_order_status_processing', array('RSL_Rego', 'on_order_paid'));
+$paid_priority = $paid_priority === false ? 10 : intval($paid_priority);
 $saved = array(
     RSL_Payments::PRODUCT_OPTION => get_option(RSL_Payments::PRODUCT_OPTION, '__unset__'),
     RSL_Rego::PRODUCT_OPTION => get_option(RSL_Rego::PRODUCT_OPTION, '__unset__'),
@@ -390,9 +393,9 @@ $check('dates shortened after the sale: completing the order changes nothing and
 update_option(RSL_Seasons::SIGNUP_OPTION, $AHEAD);
 $p12 = $mk('p12');
 $so = $make_order($season_rego, $p12, 15);
-remove_action('woocommerce_order_status_processing', array('RSL_Rego', 'on_order_paid'));
+remove_action('woocommerce_order_status_processing', array('RSL_Rego', 'on_order_paid'), $paid_priority);
 wc_get_order($so->get_id())->update_status('processing');
-add_action('woocommerce_order_status_processing', array('RSL_Rego', 'on_order_paid'));
+add_action('woocommerce_order_status_processing', array('RSL_Rego', 'on_order_paid'), $paid_priority);
 RSL_Rego::on_order_paid($so->get_id(), true);
 RSL_Rego::on_order_paid($so->get_id(), true);
 $check('a season line that doesn\'t say its season, from the scan: no rego, one note', count($rows_of($so)) === 0 && $notes(wc_get_order($so->get_id()), 'say which season') === 1);
@@ -490,7 +493,7 @@ if ($quiet !== null) {
     $wpdb->suppress_errors($quiet);
 }
 if (!has_action('woocommerce_order_status_processing', array('RSL_Rego', 'on_order_paid'))) {
-    add_action('woocommerce_order_status_processing', array('RSL_Rego', 'on_order_paid'));
+    add_action('woocommerce_order_status_processing', array('RSL_Rego', 'on_order_paid'), $paid_priority);
 }
 foreach ($orders as $o) {
     $o = wc_get_order($o->get_id());
