@@ -1240,27 +1240,21 @@ class RSL_Rego {
                 }
             }
         }
-        if (!method_exists('TeamOversight_Memberships', 'has_follow_columns') || !TeamOversight_Memberships::has_follow_columns()) {
-            return $moved;
-        }
-        $grants = $wpdb->prefix . 'team_memberships';
-        $rows = $wpdb->get_results($wpdb->prepare("
-            SELECT r.*, m.start_date AS club_start, m.end_date AS club_end
-            FROM $table r JOIN $grants m ON m.order_item_id = r.order_item_id
-            WHERE r.order_item_id > 0 AND m.follow_start IS NOT NULL AND m.follow_end IS NOT NULL
-            AND m.end_date >= %s AND m.end_date >= m.start_date
-            ORDER BY r.id
-        ", $today));
-        foreach ((array) $rows as $row) {
-            if (isset($done[intval($row->id)])) {
-                continue;
-            }
-            $window = self::club_window($row);
-            if ($window && $window[0] === (string) $row->club_start && $window[1] === (string) $row->club_end) {
-                continue; // already what the rego gives
-            }
-            if (self::follow_club($row, 'the hourly check of the Social League regos') === 'moved') {
-                $moved++;
+        $items = method_exists('TeamOversight_Memberships', 'running_followed_items') ? TeamOversight_Memberships::running_followed_items() : array();
+        foreach (array_chunk(array_keys((array) $items), 500) as $chunk) {
+            $rows = $wpdb->get_results("SELECT * FROM $table WHERE order_item_id IN (" . implode(',', array_map('intval', $chunk)) . ") ORDER BY id");
+            foreach ((array) $rows as $row) {
+                if (isset($done[intval($row->id)])) {
+                    continue;
+                }
+                $club = $items[intval($row->order_item_id)];
+                $window = self::club_window($row);
+                if ($window && $window[0] === $club[0] && $window[1] === $club[1]) {
+                    continue; // already what the rego gives
+                }
+                if (self::follow_club($row, 'the hourly check of the Social League regos') === 'moved') {
+                    $moved++;
+                }
             }
         }
         return $moved;
