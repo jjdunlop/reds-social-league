@@ -20,6 +20,11 @@
  * The associate club membership a paid rego gives (the Club Manager's
  * product rule) follows the rego with Club Manager 2.1.2 (0.29.0):
  * club_window() is its dates, and the Club Manager's follow() moves it.
+ *
+ * The year a rego or top-up order line is for (0.30.0) is the league's
+ * answer to the Club Manager's murvc_order_line_year filter
+ * (order_line_year()); the Club Manager names the line with it. The league
+ * never sets or reads an order line's name.
  */
 
 if (!defined('ABSPATH')) {
@@ -62,6 +67,10 @@ class RSL_Rego {
         add_filter('woocommerce_order_item_get_formatted_meta_data', array(__CLASS__, 'show_season_on_order'), 10, 2);
         // The club membership a rego gives follows the rego (0.29.0, with Club Manager 2.1.2).
         add_filter('team_oversight_line_grant_window', array(__CLASS__, 'club_line_window'), 10, 5);
+        // The year a rego or top-up order line is for (0.30.0): the Club Manager (2.3.2) names the
+        // line with it at checkout. Only the Club Manager applies these filters, so without it they're inert.
+        add_filter('murvc_order_line_year', array(__CLASS__, 'order_line_year'), 10, 4);
+        add_filter('murvc_order_line_year_rule', array(__CLASS__, 'order_line_year_rule'), 10, 2);
         add_action('rsl_hourly', array(__CLASS__, 'follow_hourly'));
     }
 
@@ -1311,6 +1320,138 @@ class RSL_Rego {
             $report['lines'][] = 'No Social League rego grant to backfill.';
         }
         return $report;
+    }
+
+    // ------------------------------------------------------------------
+    // The year an order line is for (0.30.0, club decision 11 Dec 2026)
+    // ------------------------------------------------------------------
+    //
+    // From Club Manager 2.3.2 every order line whose year is known is named
+    // with that year in front ("2027 ...") at checkout, and the year is kept
+    // as hidden line meta, so the accounts can tell income for the next year.
+    // The year is the one the club delivers what was paid for in, not the
+    // year it was paid. The Club Manager asks its murvc_order_line_year
+    // filter, and the league answers for its own lines here. The league
+    // writes no meta for it and never sets or reads a line's name (the Club
+    // Manager does both, at checkout; old orders are never renamed).
+
+    /**
+     * The calendar year a yearly rego starting on $start_ymd (Y-m-d) is for, as 'YYYY': the one
+     * holding more of its days (it runs to the start + 1 year - 1 day, as grant() makes it); a tie
+     * goes to the start's year. '' for a bad date. Pure.
+     *   '2026-12-11' -> '2027', '2027-01-01' -> '2027', '2027-07-03' -> '2028'.
+     */
+    public static function yearly_year($start_ymd) {
+        if (!is_string($start_ymd) || !preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $start_ymd, $m)
+            || !checkdate(intval($m[2]), intval($m[3]), intval($m[1]))) {
+            return '';
+        }
+        $utc = new DateTimeZone('UTC');
+        $start = DateTime::createFromFormat('!Y-m-d', $start_ymd, $utc);
+        $last = DateTime::createFromFormat('!Y-m-d', $m[1] . '-12-31', $utc);
+        if (!$start || !$last) {
+            return '';
+        }
+        $end = clone $start;
+        $end->modify('+1 year -1 day');
+        $year = intval($m[1]);
+        if ($end <= $last) {
+            return $m[1]; // started on 1 January: all of it in that year
+        }
+        $in_start = intval($start->diff($last)->days) + 1; // the start to 31 December
+        $in_next = intval($last->diff($end)->days);        // 1 January to the end
+        return $in_next > $in_start ? sprintf('%04d', $year + 1) : $m[1];
+    }
+
+    /**
+     * The Club Manager's murvc_order_line_year filter (2.3.2; priority 10, 4 args, from its
+     * woocommerce_checkout_create_order_line_item callback at 90, after this plugin's own line
+     * meta at 10): the year a league order line is for, as 'YYYY'. For the league's own lines
+     * the year it came with is ignored:
+     *  - a team top-up (a team id in the cart line's rsl_team_topup, else the line's
+     *    _rsl_topup_team; or a line of the top-up product): the year of the team's own season
+     *    (RSL_Payments::topup_season(); the sign-up season's with no team);
+     *  - a season rego: the year of its season: the cart line's, else the order line's, else the
+     *    sign-up season (as on_order_paid() takes it on a live payment);
+     *  - a yearly rego: yearly_year() of the day it would start if paid now: today, or the day
+     *    after the buyer's running regos end (as grant() chains it). The buyer is the order's
+     *    customer, else the person signed in (the block checkout makes the lines first).
+     * Any other line, or anything that isn't an order line: $year as it came. Writes nothing and
+     * never throws (a throw here would stop a checkout): any failure gives $year back.
+     */
+    public static function order_line_year($year, $item = null, $values = array(), $order = null) {
+        try {
+            if (!is_object($item) || !is_callable(array($item, 'get_product_id'))) {
+                return $year;
+            }
+            $values = is_array($values) ? $values : array();
+            $has_meta = is_callable(array($item, 'get_meta'));
+            if (class_exists('RSL_Payments')) {
+                $cart = isset($values[RSL_Payments::CART_KEY]) && is_array($values[RSL_Payments::CART_KEY]) ? $values[RSL_Payments::CART_KEY] : array();
+                $team_id = isset($cart['team_id']) ? intval($cart['team_id']) : 0;
+                if ($team_id <= 0 && $has_meta) {
+                    $team_id = intval($item->get_meta('_rsl_topup_team'));
+                }
+                $topup = RSL_Payments::product_id();
+                $variation = is_callable(array($item, 'get_variation_id')) ? intval($item->get_variation_id()) : 0;
+                if ($team_id > 0 || ($topup > 0 && (intval($item->get_product_id()) === $topup || $variation === $topup))) {
+                    return RSL_Seasons::year_of(RSL_Payments::topup_season($team_id));
+                }
+            }
+            $kind = self::item_kind($item);
+            if ($kind === 'season') {
+                $key = isset($values[self::CART_SEASON]) && is_string($values[self::CART_SEASON]) ? $values[self::CART_SEASON] : '';
+                if (!RSL_Seasons::is_valid($key)) {
+                    $key = $has_meta ? (string) $item->get_meta(self::SEASON_META) : '';
+                }
+                if (!RSL_Seasons::is_valid($key)) {
+                    $key = RSL_Seasons::signup(); // as on_order_paid() does on a live payment
+                }
+                return RSL_Seasons::year_of($key);
+            }
+            if ($kind === 'year') {
+                $customer = is_object($order) && is_callable(array($order, 'get_customer_id')) ? intval($order->get_customer_id()) : 0;
+                if ($customer <= 0) {
+                    $customer = intval(get_current_user_id());
+                }
+                $start = current_time('Y-m-d');
+                $running = $customer > 0 ? self::rego_valid_until($customer, $start) : null;
+                if ($running) {
+                    $start = date('Y-m-d', strtotime($running . ' +1 day'));
+                }
+                return self::yearly_year($start);
+            }
+            return $year;
+        } catch (Throwable $e) {
+            return $year;
+        }
+    }
+
+    /**
+     * The Club Manager's murvc_order_line_year_rule filter (2.3.2): the words its product screen
+     * shows in place of the Revenue year field for a product whose lines the league names (the
+     * team top-up, the season rego, the yearly rego); for any other product $words as they came.
+     */
+    public static function order_line_year_rule($words, $product_id = 0) {
+        try {
+            $product_id = intval($product_id);
+            if ($product_id <= 0) {
+                return $words;
+            }
+            if (class_exists('RSL_Payments') && $product_id === RSL_Payments::product_id()) {
+                return 'the team\'s season (set by the Social League)';
+            }
+            $kind = self::kind_of($product_id);
+            if ($kind === 'season') {
+                return 'the season registered for (set by the Social League)';
+            }
+            if ($kind === 'year') {
+                return 'the year most of its 12 months fall in (set by the Social League)';
+            }
+            return $words;
+        } catch (Throwable $e) {
+            return $words;
+        }
     }
 
     /**

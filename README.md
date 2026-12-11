@@ -6,6 +6,43 @@ nights, automatic fixtures, results, ratings and ladders, referees and a
 live scoreboard, and team balances. Still to come: the sub list and
 finals (see `CLAUDE.md`).
 
+## Order lines named with the year they are for (0.30.0)
+
+Club decision, 11 Dec 2026. From Club Manager 2.3.2 every new order line
+whose year is known is named with that year in front, for example
+*2027 Reds Social League Season Registration*, so the accounts can pick
+out money paid this year for next year. The year is the one the club
+delivers what was paid for in, not the year it was paid. The Club Manager
+names the line at checkout and keeps the year as hidden line meta; the
+league tells it the year of its own lines:
+
+- A season rego: the year of the season registered for.
+- A yearly rego: the calendar year holding most of its 12 months. One
+  bought on 11 Dec 2026 runs to 10 Dec 2027, so it is 2027; one bought on
+  3 Jul 2027 is 2028. One bought while another rego runs starts the day
+  after that one ends, and its year follows from there.
+- A team top-up: the year of the team's own season (the season its
+  credit is booked to), else of the season people are signing up for.
+
+On the product edit screen the Club Manager shows these rules in place of
+its Revenue year field for the three products. Any other product takes its
+year from that field, or has none. Old orders are never renamed, and lines
+made outside checkout (in wp-admin) keep their plain names. Without Club
+Manager 2.3.2 nothing changes.
+
+- Dev: `RSL_Rego::order_line_year()` answers the Club Manager's
+  `murvc_order_line_year` filter (priority 10, 4 args: the line, the cart
+  line's values, the order), and `order_line_year_rule()` its
+  `murvc_order_line_year_rule` filter; both are added in `RSL_Rego`'s
+  constructor with no guard, since only the Club Manager applies them. For
+  the league's own lines a year passed in is ignored; any other line keeps
+  it. It never throws (a failure gives back the year passed in) and writes
+  nothing: the league never sets or reads an order line's name, and picks
+  out its lines by product id and meta only, as before. New pure helpers
+  `RSL_Seasons::year_of()` and `RSL_Rego::yearly_year()`, and
+  `RSL_Payments::topup_season()`. Test: `dev/tests/test-line-year.php`. No
+  schema change.
+
 ## The club membership follows the rego (0.29.0)
 
 Club decision, 9 Dec 2026. A paid rego gives an associate club membership

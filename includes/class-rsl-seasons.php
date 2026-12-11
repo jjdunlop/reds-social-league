@@ -139,6 +139,14 @@ class RSL_Seasons {
         return $year . ' ' . trim(preg_replace('/\s*\(.*\)$/', '', self::parts()[$part]));
     }
 
+    /**
+     * "2027-pre" -> "2027": the year a season key names, as a string; '' for a bad key. Pure.
+     * The year a season rego or a team top-up order line is for (0.30.0, RSL_Rego::order_line_year()).
+     */
+    public static function year_of($key) {
+        return self::is_valid($key) ? substr($key, 0, 4) : '';
+    }
+
     /** Calendar position: year * 4 + part (pre 0, mid1 1, mid2 2, post 3); -1 for a bad key. Pure. Never compare keys as strings. */
     public static function ordinal($key) {
         if (!self::is_valid($key)) {

@@ -101,6 +101,21 @@ class RSL_Payments {
     }
 
     /**
+     * The season a team top-up is for (0.30.0: its order line is named with this season's year,
+     * RSL_Rego::order_line_year()): the team's own season, the one add() books its credit to,
+     * when the team is there and its season is a valid key; else the sign-up season (a top-up
+     * line with no team, which is never credited).
+     */
+    public static function topup_season($team_id) {
+        $team_id = intval($team_id);
+        $team = $team_id > 0 ? RSL_Teams::get($team_id) : null;
+        if ($team && isset($team->season) && RSL_Seasons::is_valid((string) $team->season)) {
+            return (string) $team->season;
+        }
+        return RSL_Seasons::signup();
+    }
+
+    /**
      * Why a product can't be the top-up product, or '' (0, not set, is fine).
      * The amount a player chooses replaces its price, so it must be a product
      * (not a variation), not a rego product (the past-order scan would read its
