@@ -1033,7 +1033,8 @@ class RSL_Admin_Free_Agents {
         $proposed = $b['proposed_at'] !== '' || $version > 0;
 
         $h = '<p class="description">The site proposes where everyone still looking should go: short teams are filled first, then teams with open spots, then new teams are made from whoever is left. '
-            . 'Friend groups always stay together, and nobody who chose Unranked is put in Ranked. Adjust anything, then confirm — players and captains are only told when you confirm.</p>';
+            . 'Friend groups always stay together, and nobody who chose Unranked is put in Ranked. People are grouped by age as well as level, and an under-18 who came on their own goes onto a team with another under-18 when one is close enough in level. '
+            . 'Ages are only ever shown here. Adjust anything, then confirm — players and captains are only told when you confirm.</p>';
 
         if (!$dates) {
             $h .= '<div class="notice notice-warning inline"><p>This season has no first game night, so there\'s no deadline — captains and free agents can still match while you work. '
@@ -1105,6 +1106,7 @@ class RSL_Admin_Free_Agents {
             $flag = $to > $s['max_roster'] ? ' <span class="rsl-fa-pill bad">over the maximum (' . intval($s['max_roster']) . ')</span>'
                 : ($to < $s['min_roster'] ? ' <span class="rsl-fa-pill warn">still short</span>' : '');
             $h .= '<div class="rsl-fa-block" id="fa-team-' . intval($team->id) . '"><h3>' . esc_html($team->name . ' · ' . self::division_label($team->division) . ' · ' . $n . ' → ' . $to) . $flag . '</h3>';
+            $h .= self::ages_line($block);
             $h .= self::draft_table($rows, $season, $version, $ctx);
             $h .= self::confirm_form($season, $version, 't:' . intval($team->id), 'Confirm ' . $team->name . ' only',
                 'Confirm ' . self::plural(count($rows), 'player') . ' into ' . $team->name . ' now? They\'re added to the team and emailed their captain\'s details, and the captain gets theirs.', false);
@@ -1142,6 +1144,7 @@ class RSL_Admin_Free_Agents {
             }
             $placeholder = self::is_placeholder($name);
             $h .= '<div class="rsl-fa-block" id="fa-new-' . esc_attr($ref) . '"><h3>' . esc_html('New ' . self::division_label($division) . ' team (' . $ref . ') · ' . self::plural(count($rows), 'player')) . '</h3>';
+            $h .= self::ages_line($block);
             // The *_was fields are what this form shows, so only what the admin changes is saved.
             $h .= '<form id="' . esc_attr($form) . '" method="post" action="' . esc_url($post) . '" class="rsl-fa-newteam">'
                 . self::fields('update_new', $season, 'placement', array('ref' => $ref, 'version' => $version, 'name_was' => $name, 'level_was' => $level, 'captain_was' => $picked))
@@ -1200,6 +1203,27 @@ class RSL_Admin_Free_Agents {
         $h .= self::confirm_form($season, $version, '', 'Confirm all placements',
             'Confirm all placements now? ' . self::plural($count, 'player') . ' are placed or told they couldn\'t be, and the emails go out.', (bool) $blockers || !$count);
         return $h . '</div>';
+    }
+
+    /**
+     * "Ages 19–24, 1 unknown" and a "1 under 18 on their own" pill for a
+     * draft team, from RSL_Placement::draft()'s ages (the roster and the
+     * people proposed). Admin-only: ages never go on anything a captain or
+     * player sees. Nothing when no age is known and there's no lone under-18.
+     */
+    private static function ages_line($block) {
+        $a = is_array($block) && isset($block['ages']) && is_array($block['ages']) ? $block['ages'] : array();
+        $words = '';
+        if (isset($a['age_min'], $a['age_max']) && $a['age_min'] !== null) {
+            $min = intval($a['age_min']);
+            $max = intval($a['age_max']);
+            $words = ($min === $max ? 'Age ' . $min : 'Ages ' . $min . '–' . $max) . (!empty($a['unknown']) ? ', ' . intval($a['unknown']) . ' unknown' : '');
+        }
+        $pill = !empty($a['lone_u18']) ? '<span class="rsl-fa-pill warn" title="The only under-18 on this team, and they came on their own">1 under 18 on their own</span>' : '';
+        if ($words === '' && $pill === '') {
+            return '';
+        }
+        return '<p class="rsl-fa-sub">' . esc_html($words) . ($words !== '' && $pill !== '' ? ' ' : '') . $pill . '</p>';
     }
 
     private static function confirm_form($season, $version, $only, $label, $question, $disabled) {
