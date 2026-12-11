@@ -9,16 +9,18 @@
  * yearly rego's 12 months, a tie to the start's year, '' for a bad date). RSL_Payments::
  * topup_season(). The filter, called as the Club Manager calls it: a season rego line (the cart
  * line's season, else the order line's, else the sign-up season's; a year it came with ignored),
- * a yearly rego line (12 months from today, or chained after a running rego as grant() chains it;
- * with no customer on the order yet, the person signed in), a team top-up (the team's own season
+ * a yearly rego line (12 months from today, or chained after a running rego as grant() chains it,
+ * which grant() for the purchase then agrees with; the order's customer, never the person signed
+ * in; with no customer on the order yet, the person signed in), a team top-up (the team's own season
  * from the cart line, else from the line's meta; no team, or a team that's gone: the sign-up
- * season's), another product and anything that isn't an order line (the year as it came). The
- * product screen's words (murvc_order_line_year_rule). The real checkout hook fired on order
+ * season's), another product and anything that isn't an order line (the year as it came), and
+ * order_line_year() writing no meta on any line. The product screen's words
+ * (murvc_order_line_year_rule), the league's own for its three products whatever words came in. The real checkout hook fired on order
  * lines that are never saved: the league's own line meta is still written and, with the Club
  * Manager's TeamOversight_Line_Year, each league line is named "<year> <product name>" with the
  * year as meta, another product's line is untouched and firing the hook twice never prefixes
  * twice (SKIP without it; then every line keeps its product's name). A source check: no league
- * file sets or reads an order line's name.
+ * file calls ->set_name( at all, or ->get_name( on anything but a product in the admin pickers.
  *
  *   wp eval-file dev/tests/test-line-year.php
  *
@@ -233,9 +235,9 @@ try {
     $check('anything that isn\'t an order line: the year as it came', $got === array('keep', '', 'keep'), var_export($got, true));
     // The league only answers: it never writes a line's meta (the Club Manager keeps the year).
     $meta_of = function ($item) {
-        return wp_json_encode(array_map(function ($m) { return $m->get_data(); }, $item->get_meta_data()));
+        return wp_json_encode(array_map(function ($m) { return array($m->key, $m->value); }, $item->get_meta_data())); // current values (get_data() is the copy from when it was made)
     };
-    $untouched = array();
+    $touched = array();
     foreach (array(
         'season' => array($loose_item($SEASON, array(RSL_Rego::SEASON_META => $S_META)), $cart_line($SEASON, array(RSL_Rego::CART_SEASON => $S))),
         'yearly' => array($loose_item($YEAR), $cart_line($YEAR)),
@@ -245,10 +247,10 @@ try {
         $before = $meta_of($pair[0]);
         RSL_Rego::order_line_year('', $pair[0], $pair[1], $o);
         if ($meta_of($pair[0]) !== $before) {
-            $untouched[] = $kind;
+            $touched[] = $kind;
         }
     }
-    $check('order_line_year() writes no meta on any line (season, yearly, top-up, other)', $untouched === array(), implode(', ', $untouched));
+    $check('order_line_year() writes no meta on any line (season, yearly, top-up, other)', $touched === array(), implode(', ', $touched));
 
     // ---------------------------------------------------------------- the product screen's words
     $rule = function ($product_id, $words = '') { return apply_filters('murvc_order_line_year_rule', $words, $product_id); };
@@ -310,9 +312,11 @@ try {
         $sources .= (string) file_get_contents($file);
     }
     $sources .= (string) file_get_contents(RSL_PLUGIN_DIR . 'reds-social-league.php');
-    // No name is set on anything; a name is read only from a product in the two admin product pickers ($p, $product).
+    // No name is set on anything; a name is read only from a product in the two admin product pickers ($p, $product), so any
+    // other ->get_name( (a chain like $order->get_item($id)->get_name( included) fails. The array form $item['name'] can't be
+    // told from a plain array's key, so it isn't checked.
     $check('no league file sets or reads an order line\'s name (it picks out its lines by product and meta)', $sources !== ''
-        && strpos($sources, '->set_name(') === false && !preg_match('/\$(?!p\b|product\b)\w+->get_name\(/', $sources) && strpos($sources, 'order_item_name') === false);
+        && strpos($sources, '->set_name(') === false && !preg_match('/(?<!\$p)(?<!\$product)->get_name\(/', $sources) && strpos($sources, 'order_item_name') === false);
 } catch (Throwable $thrown) {
     $fails++;
     echo 'FAIL: threw ' . get_class($thrown) . ': ' . $thrown->getMessage() . ' (line ' . $thrown->getLine() . ")\n";
