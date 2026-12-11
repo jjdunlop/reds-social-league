@@ -6,6 +6,16 @@ nights, automatic fixtures, results, ratings and ladders, referees and a
 live scoreboard, and team balances. Still to come: the sub list and
 finals (see `CLAUDE.md`).
 
+## Age column on the Placement tab (0.31.1)
+
+Club request, 11 Dec 2026. The Placement tab's tables of people have an
+Age column after Player: each person's age in whole years, as placement
+reads it, or *unknown* when their profile has no date of birth. Someone an
+admin ticked *Treat as under 18* whose date of birth says 18 or over shows
+their age with *placed as under 18* under it, since placement counts them
+as an under-18 of unknown age. The column sorts by age, unknown last. Ages
+stay admin-only. No schema change.
+
 ## Placement groups people by age (0.31.0)
 
 Club decisions, 11 Dec 2026, for placing free agents after the deadline:

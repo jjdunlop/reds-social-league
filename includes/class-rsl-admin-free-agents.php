@@ -1030,6 +1030,12 @@ class RSL_Admin_Free_Agents {
             $proposed_rows = array_merge($proposed_rows, self::rows_of($block));
         }
         $ctx = self::context($season, array_merge($proposed_rows, $unproposed), $dates);
+        // Each person's age as placement reads it (0.31.1): whole years on RSL_Players::age_date(), one query; admin-only.
+        $ids = array();
+        foreach (array_merge($proposed_rows, $unproposed) as $r) {
+            $ids[intval($r->user_id)] = true;
+        }
+        $ctx['ages'] = $ids ? RSL_Players::ages_map(array_keys($ids), $season) : array();
         $proposed = $b['proposed_at'] !== '' || $version > 0;
 
         $h = '<p class="description">The site proposes where everyone still looking should go: short teams are filled first, then teams with open spots, then new teams are made from whoever is left. '
@@ -1238,7 +1244,7 @@ class RSL_Admin_Free_Agents {
      */
     private static function draft_table($rows, $season, $version, $ctx, $captain_form = '', $captain_id = 0) {
         $h = '<div class="rsl-fa-scroll"><table class="widefat striped rsl-fa-draft"><thead><tr>' . ($captain_form !== '' ? '<th>Captain</th>' : '')
-            . '<th>Player</th><th>Level</th><th>Wants</th><th>Weeks away</th><th>Why here</th><th>Move to</th></tr></thead><tbody>';
+            . '<th>Player</th><th>Age</th><th>Level</th><th>Wants</th><th>Weeks away</th><th>Why here</th><th>Move to</th></tr></thead><tbody>';
         $under18 = RSL_Free_Agents::under18_for($rows, $season);
         foreach ($rows as $r) {
             $uid = intval($r->user_id);
@@ -1265,6 +1271,7 @@ class RSL_Admin_Free_Agents {
                 . '<br><span class="rsl-fa-sub">' . esc_html(isset($r->user_email) ? $r->user_email : '') . '</span>'
                 . ($mates ? '<br><span class="rsl-fa-pill">With ' . esc_html(implode(', ', $mates)) . ' — move together</span>' : '')
                 . (!empty($r->admin_note) ? '<br><em class="rsl-fa-sub">Note: ' . esc_html($r->admin_note) . '</em>' : '') . '</td>';
+            $h .= self::age_cell($r, isset($ctx['ages'][$uid]) ? $ctx['ages'][$uid] : null);
             $h .= '<td>' . esc_html(RSL_Free_Agents::level_label(isset($r->level) ? $r->level : '')) . '<br><span class="rsl-fa-sub">band ' . esc_html(self::band_text(RSL_Free_Agents::band($r, $r)))
                 . ($override !== '' ? ' (set by an admin)' : '') . ($positions ? ' · ' . esc_html(implode(', ', $positions)) : '') . '</span></td>';
             $h .= '<td>' . esc_html(self::pref_label($r->division_pref)) . '<br><span class="rsl-fa-sub">' . esc_html(self::time_label($r->time_pref)) . '</span></td>';
@@ -1281,6 +1288,23 @@ class RSL_Admin_Free_Agents {
             $h .= '</tr>';
         }
         return $h . '</tbody></table></div>';
+    }
+
+    /**
+     * The Placement tab's Age cell (0.31.1): whole years from the date of
+     * birth, as placement reads them; "unknown" with none. Someone an admin
+     * ticked Treat as under 18 whose date of birth says 18 or over is placed
+     * as an under-18 of unknown age, which the cell says under the age.
+     */
+    private static function age_cell($r, $age) {
+        if ($age === null) {
+            return '<td><span class="rsl-fa-sub" title="No date of birth on their profile">unknown</span></td>';
+        }
+        $age = intval($age);
+        $ticked = !empty($r->under18) && $age >= 18
+            ? '<br><span class="rsl-fa-sub" title="An admin ticked Treat as under 18, so placement counts them as an under-18 of unknown age">placed as under 18</span>'
+            : '';
+        return '<td data-sort="' . $age . '">' . $age . $ticked . '</td>';
     }
 
     /** "Move to": only destinations the whole unit agreed to and that have room. Picking where they are now fixes them there. */

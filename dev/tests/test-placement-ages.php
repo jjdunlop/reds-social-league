@@ -5,7 +5,8 @@
  * whole years, no date of birth = unknown), rosters' ages, the admin's Treat
  * as under 18 tick, a free agent going to the team nearer their age, two
  * under-18s on their own ending on one team, the draft's ages per team and
- * the Placement tab's ages line, and no age in any reason a player can see.
+ * the Placement tab's ages line and Age column (0.31.1), and no age in any
+ * reason a player can see.
  *
  *   wp eval-file dev/tests/test-placement-ages.php
  *
@@ -152,6 +153,16 @@ $tab = new ReflectionMethod('RSL_Admin_Free_Agents', 'placement_tab');
 $tab->setAccessible(true);
 $html = $tab->invoke(null, $season);
 $check('the Placement tab draws with the ages lines and the intro sentence about age', is_string($html) && strpos($html, 'Ages 39–41') !== false && strpos($html, 'Placement also groups people by age') !== false);
+// The Age column (0.31.1): each person's row, found by its id, has their age, "unknown" without a date of birth.
+$age_row = function ($uid) use ($html) {
+    return is_string($html) && preg_match('#<tr id="fa-u' . intval($uid) . '">(.*?)</tr>#s', $html, $m) ? $m[1] : '';
+};
+$check('the people tables have an Age column after Player', is_string($html) && substr_count($html, '<th>Player</th><th>Age</th><th>Level</th>') >= 2);
+$check('...the 41-year-old\'s row shows 41', strpos($age_row($fa_old), '<td data-sort="41">41</td>') !== false, $age_row($fa_old));
+$check('...the 16-year-old\'s row shows 16', strpos($age_row($teen), '<td data-sort="16">16</td>') !== false);
+$check('...the account with no date of birth shows unknown', strpos($age_row($nodob), '>unknown</span></td>') !== false && strpos($age_row($nodob), 'data-sort=') === false);
+$check('...the ticked 30-year-old shows 30, placed as under 18', strpos($age_row($ticked), '<td data-sort="30">30<br><span class="rsl-fa-sub"') !== false && strpos($age_row($ticked), 'placed as under 18') !== false);
+$check('...and only the ticked one says placed as under 18', substr_count($html, 'placed as under 18</span>') === 1);
 
 // --- Captains never see an age ---------------------------------------------------------------------
 $browse = RSL_Free_Agents::browse_for_captain($old->id, $cap_o);
