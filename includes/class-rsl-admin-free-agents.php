@@ -1033,7 +1033,7 @@ class RSL_Admin_Free_Agents {
         $proposed = $b['proposed_at'] !== '' || $version > 0;
 
         $h = '<p class="description">The site proposes where everyone still looking should go: short teams are filled first, then teams with open spots, then new teams are made from whoever is left. '
-            . 'Friend groups always stay together, and nobody who chose Unranked is put in Ranked. Placement also groups people by age, up to half a level apart, and where it can puts an under-18 who came on their own with another under-18 at their level. Age never decides who gets a place. '
+            . 'Friend groups always stay together, and nobody who chose Unranked is put in Ranked. Placement also groups people by age, up to half a level apart, and where it can puts an under-18 who came on their own with another under-18 at their level. When places run short, this can change who gets the last ones. '
             . 'Ages are shown only here. Adjust anything, then confirm — players and captains are only told when you confirm.</p>';
 
         if (!$dates) {

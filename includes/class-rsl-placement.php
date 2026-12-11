@@ -654,7 +654,7 @@ class RSL_Placement {
      * wrong division, no room, the team said no, or further apart in level
      * than $cap. Rounded so equal options tie exactly (ties: oldest unit).
      * Age and a lone under-18 add age_part() less $floor (the unit's best
-     * team's age_part() this round, from floors()), at most age_most.
+     * team's age_part() this round, from floors()), from 0 to age_most.
      */
     private static function cost($u, $t, $cap, $s, $keep, $crowd = false, $floor = 0.0) {
         if (!self::fits($u, $t, $cap, $s)) {
@@ -683,10 +683,11 @@ class RSL_Placement {
             $c += $w['crowd'] * max(0, $t['n'] - $s['target_roster']);
         }
         // Age and a lone under-18 (club decisions, 11 Dec 2026): what this team adds over the unit's own best
-        // team ($floor, from floors()), at most age_most, so together they pull a unit at most half a band further.
+        // team ($floor, from floors()), from 0 to age_most, so together they pull a unit at most half a band. Never
+        // below 0: a team further off than age could pull them, whose ages suit them better, is no bonus.
         $a = self::age_part($u, $t, $s);
         if ($a != 0 || $floor != 0) {
-            $c += min($a - $floor, (float) $w['age_most']);
+            $c += max(0.0, min($a - $floor, (float) $w['age_most']));
         }
         return round($c, 6);
     }
@@ -725,18 +726,24 @@ class RSL_Placement {
 
     /**
      * Each waiting unit's lowest age_part() over the teams that could still
-     * take it (room for it, within gap_short, in this pass or a later one),
-     * so cost() prices age and a lone under-18 against the unit's own best
-     * team. They steer where a unit goes, never whether it gets a place: an
-     * under-18, or anyone a long way from most teams' ages, isn't passed over
-     * for a place someone else of their level would get. Worked out again
-     * each round, as teams fill. Empty when nobody's age is known.
+     * take it (room for it, within gap_short, in this pass or a later one)
+     * and that age could pull it to (within half a band of its closest team
+     * in level), so cost() prices age and a lone under-18 against the unit's
+     * own best team rather than against the other people in line: being far
+     * from most teams' ages, or an under-18 on their own, costs a unit
+     * nothing where it fits best. It mostly moves where people go; when
+     * places run short it can still change who gets the last ones, as the
+     * best team's place may go to someone else (README, 0.31.0: about as
+     * many gain a place as lose one). Worked out again each round, as teams
+     * fill. Empty when nobody's age is known.
      */
     private static function floors($U, $T, $assign, $order, $s) {
         $out = array();
         if (empty($s['age_data'])) {
             return $out;
         }
+        $w = $s['weights'];
+        $reach = $w['gap'] > 0 ? (float) $w['age_most'] / (float) $w['gap'] : 0.5;
         $open = array();
         foreach ($T as $key => $t) {
             if ($s['max_roster'] - $t['n'] > 0 && ($t['new'] ? (bool) $t['units'] : true)) {
@@ -748,13 +755,25 @@ class RSL_Placement {
                 continue;
             }
             $u = $U[$ref];
-            $min = null;
+            // Only teams age could take it to count: within age_most / gap bands (half a band) of its
+            // closest team in level. A team further off, which the unit would never be pulled to, must
+            // not set the floor (check, 11 Dec 2026: one 1.8 bands off cost an under-18 the place at
+            // their own level).
+            $near = array();
+            $best = null;
             foreach ($open as $key) {
-                $t = $T[$key];
-                if (!self::fits($u, $t, $s['gap_short'], $s)) {
+                if (self::fits($u, $T[$key], $s['gap_short'], $s)) {
+                    $gap = abs($u['band'] - $T[$key]['band']);
+                    $near[$key] = $gap;
+                    $best = $best === null ? $gap : min($best, $gap);
+                }
+            }
+            $min = null;
+            foreach ($near as $key => $gap) {
+                if ($gap > $best + $reach + 1e-9) {
                     continue;
                 }
-                $a = self::age_part($u, $t, $s);
+                $a = self::age_part($u, $T[$key], $s);
                 if ($min === null || $a < $min) {
                     $min = $a;
                 }
@@ -1180,8 +1199,8 @@ class RSL_Placement {
         if ($k < 2 || !(($ages && $w['age'] != 0) || ($u18 && $w['lone_u18'] != 0))) {
             return;
         }
-        // No swap moves a unit more than age_most / gap bands (half a band) further from its team's level than
-        // the level cut left it: age and the lone rule pull at most that far, as in cost().
+        // No swap leaves anyone on either team more than age_most / gap bands (half a band) further from their
+        // team's level than the level cut left them: age and the lone rule pull at most that far, as in cost().
         $reach = $w['gap'] > 0 ? (float) $w['age_most'] / (float) $w['gap'] : 0.5;
         $w = array((float) $w['gap'], (float) $w['time'], (float) $w['age'], (float) $w['age_cap'], (float) $w['lone_u18']);
         $cost = array();
@@ -1233,12 +1252,17 @@ class RSL_Placement {
                                 $ni[] = $r;
                             }
                             $nj[] = $p;
-                            if (abs($P[$p][1] - self::chunk_band($nj, $P)) > $base[$p]) {
-                                continue;
-                            }
+                            // Everyone on both teams, moved or not (a team's level moves with a swap), stays
+                            // within half a band of how far the cut left them.
                             $bi = self::chunk_band($ni, $P);
-                            foreach ($q as $r) {
+                            $bj = self::chunk_band($nj, $P);
+                            foreach ($ni as $r) {
                                 if (abs($P[$r][1] - $bi) > $base[$r]) {
+                                    continue 2;
+                                }
+                            }
+                            foreach ($nj as $r) {
+                                if (abs($P[$r][1] - $bj) > $base[$r]) {
                                     continue 2;
                                 }
                             }

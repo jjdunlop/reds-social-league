@@ -673,6 +673,20 @@ foreach ($scenarios as $sc) {
             $add($tot0, $row0);
             // How far age moved people in level: each unit placed both ways, its gap to its team with ages
             // against without (age_most / gap = half a band is as far as age itself pulls anyone).
+            // Who lost or gained a place against the run without ages, person by person (group rates hide
+            // swaps): age is meant to move where people go, and can change who gets the last places.
+            $unit_size = array();
+            foreach ($units as $u) {
+                $unit_size[$u['ref']] = array($u['size'], $u['size'] === 1 && $u['u18_known'] > 0);
+            }
+            foreach ($res['units'] as $ref => $o) {
+                $in1 = $o['dest'] !== 'none';
+                $in0 = $res0['units'][$ref]['dest'] !== 'none';
+                if ($in1 !== $in0) {
+                    $k = ($in0 ? 'lost' : 'gained') . ($unit_size[$ref][1] ? '_u18' : '');
+                    $tot[$k] = (isset($tot[$k]) ? $tot[$k] : 0) + $unit_size[$ref][0];
+                }
+            }
             foreach ($res['units'] as $ref => $o) {
                 $o0 = $res0['units'][$ref];
                 if ($o['gap'] === null || $o0['gap'] === null) {
@@ -778,8 +792,9 @@ if ($compare_lines) {
     }
     echo "\nWho gets a place, by age, before → after (% of the people in that group placed, all seeds; asked = % placed on a team they asked for);\n"
         . "further = of the units placed both ways, % more than half a band / more than a band further from their team's level with ages, and the most;\n"
-        . "closer = % more than half a band closer (both are knock-on moves: one placement on its own is pulled at most half a band)\n";
-    echo sprintf(" %-26s | %-15s | %-15s | %-15s | %-15s | %-15s | %-15s | %s\n", 'scenario', 'under 18', '18–24', '25–35', '36+', 'no birth date', 'asked', 'further | closer');
+        . "closer = % more than half a band closer (both are knock-on moves: one placement on its own is pulled at most half a band);\n"
+        . "lost / gained = people placed without ages and not with them, and the reverse (all seeds; u18 = under-18s on their own)\n";
+    echo sprintf(" %-26s | %-15s | %-15s | %-15s | %-15s | %-15s | %-15s | %s\n", 'scenario', 'under 18', '18–24', '25–35', '36+', 'no birth date', 'asked', 'further | closer | lost / gained (u18)');
     echo str_repeat('-', 137) . "\n";
     $pct = function ($t, $g) {
         return empty($t['pool_' . $g]) ? 0.0 : 100 * $t['placed_' . $g] / $t['pool_' . $g];
@@ -793,6 +808,10 @@ if ($compare_lines) {
         }
         $cells[] = sprintf('%5.1f%% → %5.1f%%', $avg_of($b, 'asked'), $avg_of($a, 'asked'));
         $cells[] = empty($a['moved_n']) ? '–' : sprintf('%.1f%% / %.1f%%, %.2f | %.1f%%', 100 * $a['moved_05'] / $a['moved_n'], 100 * $a['moved_10'] / $a['moved_n'], $a['moved_max'], 100 * $a['moved_c05'] / $a['moved_n']);
+        $g = function ($k) use ($a) {
+            return isset($a[$k]) ? $a[$k] : 0;
+        };
+        $cells[] = sprintf('%d / %d (%d / %d)', $g('lost') + $g('lost_u18'), $g('gained') + $g('gained_u18'), $g('lost_u18'), $g('gained_u18'));
         echo sprintf(" %-26s | %s\n", $label, implode(' | ', $cells));
     }
 }
