@@ -34,6 +34,17 @@
  * A unit is a friend group (never split) or one person. Units an admin moved
  * are locked: fixed first, and they take room.
  *
+ * Age (club decisions, 11 Dec 2026): people are grouped by age as well as
+ * level. Age can pull a unit onto a team up to half a band further away in
+ * level (the age weight × at most age_cap years); the level caps don't move.
+ * Where it can, an under-18 who came on their own isn't left as the only
+ * under-18 on a team (lone_u18). Only known ages count: no date of birth
+ * means no age pull and not a known under-18. New teams get a swap pass
+ * (age_swaps()) before the captain and setter swaps. With no known age and
+ * no known under-18 anywhere, the answer is exactly what it was before ages.
+ * Ages are admin-only: never in a reason, an email or anything a captain or
+ * player sees.
+ *
  * Around it: context() reads a season from the database, suggest() saves a
  * proposal as the draft (the proposed_* columns plus draft new teams in
  * RSL_Free_Agents::building()), move() and update_new() are the admin's
@@ -78,6 +89,9 @@ class RSL_Placement {
             'away' => 0.25,         // per night missed of the first three, for a team at or below the minimum
             'keep_captain' => 1.0,  // a volunteer captain going to an existing team while new teams will need every volunteer
             'crowd' => 0.1,         // leftovers only: per player a team already has over the target (spreads the top-ups)
+            'age' => 0.1,           // per year between the unit's mean known age and the team's (both known), up to age_cap years
+            'age_cap' => 10,        // so age is worth at most 1.0 = half a band of level (club decision, 11 Dec 2026)
+            'lone_u18' => 1.0,      // leaving a team with one known under-18 who came on their own (and saved by giving them a second)
             'gap_short' => 2.0,     // widest level gap filling a short team, and topping up with leftovers
             'gap_fill' => 1.5,      // widest level gap filling open spots
         );
@@ -123,13 +137,19 @@ class RSL_Placement {
      *
      * $units: list of arrays — ref (unique), user_ids, lead_user_id, size,
      *   band (mean), members (each: user_id, band, captain_ok, veteran =
-     *   played 3+ years), divisions (allowed: unranked/ranked; empty = the
-     *   group's choices don't overlap), time (early/late/any), positions,
-     *   away_early (nights missed of the first 3), captain_ok,
-     *   captain_user_id, requested (team ids asked), declined (team ids that
-     *   said no either way), created_at, locked ('' or a dest an admin chose).
+     *   played 3+ years, age = whole years or null when there's no date of
+     *   birth, u18 = known to be under 18), divisions (allowed:
+     *   unranked/ranked; empty = the group's choices don't overlap), time
+     *   (early/late/any), positions, away_early (nights missed of the first
+     *   3), captain_ok, captain_user_id, requested (team ids asked), declined
+     *   (team ids that said no either way), created_at, locked ('' or a dest
+     *   an admin chose). A unit's age (when its members carry none, every
+     *   member is that age) and under-18s are worked out from the members
+     *   (norm_unit()); u18 defaults to age < 18.
      * $teams: list of arrays — id, name, division, n (members now), band,
-     *   pref_time, lacks (positions), spots_open.
+     *   pref_time, lacks (positions), spots_open, age (mean known age of the
+     *   roster, or null), age_n (how many of the roster that's from; default
+     *   n), u18 (known under-18s on the roster).
      * $settings: min_roster, target_roster, new_team_target, max_roster,
      *   gap_fill, gap_short, capacity (division => the division's places,
      *   RSL_Capacity; null = unknown), held (division => the places left that
@@ -146,9 +166,13 @@ class RSL_Placement {
      *   units => ref => array(dest 't:<id>'|'n:<ref>'|'none', reason, flags, gap, how),
      *   new_teams => ref => array(ref, name, division, est_level, band, pref_time,
      *                captain_user_id, volunteer, size, unit_refs, user_ids, flags, seeded),
-     *   teams => team id => array(before, after, added),
+     *   teams => team id => array(before, after, added[, lone_u18 => true]),
      *   summary => counts (see summarise()).
      * )
+     * A team left with a lone under-18 is flagged (new teams: 'lone_u18' in
+     * flags; existing teams: lone_u18 => true), and the summary counts them
+     * when anyone's age is known. With no known age or under-18 anywhere the
+     * result is the same, key for key, as before ages came in (0.31.0).
      */
     public static function propose($units, $teams, $settings) {
         list($U, $T, $s) = self::prepare($units, $teams, $settings);
@@ -192,6 +216,7 @@ class RSL_Placement {
                         unset($T[$key]['lacks'][$p]);
                     }
                 }
+                $T[$key] = self::team_ages($T[$key], $U);
             }
         }
         uasort($T, array(__CLASS__, 'by_order'));
@@ -269,6 +294,9 @@ class RSL_Placement {
                 }
             } else {
                 $out['teams'][$t['id']] = array('before' => $t['n0'], 'after' => $t['n'], 'added' => $t['n'] - $t['n0']);
+                if (self::is_lone($t)) {
+                    $out['teams'][$t['id']]['lone_u18'] = true; // admin-only, like every age fact
+                }
             }
         }
         $out['summary'] = self::summarise($U, $T, $s, $out);
@@ -333,6 +361,34 @@ class RSL_Placement {
             }
         }
         uasort($T, array(__CLASS__, 'by_order'));
+
+        // Is anyone's age (or being under 18) known? Only then does age come into it, or into the output.
+        $s['age_data'] = false;
+        foreach ($U as $u) {
+            $s['age_data'] = $s['age_data'] || $u['age'] !== null || $u['u18_known'] > 0;
+        }
+        foreach ($T as $t) {
+            $s['age_data'] = $s['age_data'] || $t['age0'] !== null || $t['u18_0'] > 0;
+        }
+        // An under-18 on their own is kept off a team of adults only when another known under-18 is within
+        // reach (a unit or a team's roster, a division in common, within gap_short): else placement is as usual.
+        foreach ($U as $ref => $u) {
+            if ($u['size'] !== 1 || $u['u18_known'] < 1) {
+                continue;
+            }
+            foreach ($U as $r2 => $v) {
+                if ($r2 !== $ref && $v['u18_known'] > 0 && array_intersect($u['divisions'], $v['divisions']) && abs($u['band'] - $v['band']) <= $s['gap_short'] + 1e-9) {
+                    $U[$ref]['u18_mates'] = true;
+                    break;
+                }
+            }
+            foreach ($T as $t) {
+                if ($t['u18_0'] > 0 && in_array($t['division'], $u['divisions'], true) && abs($u['band'] - $t['band']) <= $s['gap_short'] + 1e-9) {
+                    $U[$ref]['u18_mates'] = true;
+                    break;
+                }
+            }
+        }
         return array($U, $T, $s);
     }
 
@@ -357,19 +413,28 @@ class RSL_Placement {
         $ids = array_values(array_unique(array_map('intval', (array) $get('user_ids', array()))));
         $band = max(1.0, min(5.0, (float) $get('band', 3.0)));
         $captain = intval($get('captain_user_id', 0));
+        // Ages: each member's own when any member carries one (null = no date of birth), else the unit's for everyone.
+        $own_ages = false;
+        foreach ((array) $get('members', array()) as $m) {
+            $own_ages = $own_ages || array_key_exists('age', (array) $m);
+        }
+        $unit_age = $own_ages ? null : self::norm_age($get('age', null));
         $members = array();
         foreach ((array) $get('members', array()) as $m) {
             $m = (array) $m;
+            $age = $own_ages ? self::norm_age(isset($m['age']) ? $m['age'] : null) : $unit_age;
             $members[] = array(
                 'user_id' => intval(isset($m['user_id']) ? $m['user_id'] : 0),
                 'band' => isset($m['band']) ? max(1.0, min(5.0, (float) $m['band'])) : $band,
                 'captain_ok' => !empty($m['captain_ok']),
                 'veteran' => !empty($m['veteran']),
+                'age' => $age,
+                'u18' => array_key_exists('u18', $m) ? !empty($m['u18']) : ($age !== null && $age < 18),
             );
         }
         if (!$members) {
             foreach ($ids as $uid) {
-                $members[] = array('user_id' => $uid, 'band' => $band, 'captain_ok' => false, 'veteran' => false);
+                $members[] = array('user_id' => $uid, 'band' => $band, 'captain_ok' => false, 'veteran' => false, 'age' => $unit_age, 'u18' => $unit_age !== null && $unit_age < 18);
             }
             if (!empty($u['captain_ok']) && $members) {
                 $hit = false;
@@ -396,6 +461,18 @@ class RSL_Placement {
         if ($locked !== 'none' && !preg_match('/^(t:\d+|n:[UR]\d+)$/', $locked)) {
             $locked = '';
         }
+        $age_sum = 0.0;
+        $age_n = 0;
+        $u18 = 0;
+        $band_sum = 0.0;
+        foreach ($members as $m) {
+            $band_sum += $m['band'];
+            if ($m['age'] !== null) {
+                $age_sum += $m['age'];
+                $age_n++;
+            }
+            $u18 += $m['u18'] ? 1 : 0;
+        }
         return array(
             'ref' => (string) $get('ref', 'unit' . $i),
             'user_ids' => $ids,
@@ -413,7 +490,19 @@ class RSL_Placement {
             'declined' => array_values(array_unique(array_map('intval', (array) $get('declined', array())))),
             'created_at' => (string) $get('created_at', ''),
             'locked' => $locked,
+            'age' => $age_n ? round($age_sum / $age_n, 1) : null, // mean known age (admin-only, like every age fact)
+            'age_sum' => $age_sum,
+            'age_n' => $age_n,
+            'band_sum' => $band_sum,                              // the members' bands added up, and how many (chunk_cost())
+            'band_n' => count($members),
+            'u18_known' => $u18,                                  // known under-18s (a date of birth, or an admin's tick)
+            'u18_mates' => false,                                 // set in prepare(): another known under-18 within reach
         );
+    }
+
+    /** An age in years, or null (no date of birth, or not a real age). */
+    private static function norm_age($age) {
+        return $age !== null && $age !== '' && is_numeric($age) && (float) $age >= 0 && (float) $age < 130 ? (float) $age : null;
     }
 
     private static function norm_team($t) {
@@ -424,6 +513,8 @@ class RSL_Placement {
         foreach (array_intersect(self::POSITIONS, (array) (isset($t['lacks']) ? $t['lacks'] : array())) as $p) {
             $lacks[$p] = true;
         }
+        $age = self::norm_age(isset($t['age']) ? $t['age'] : null);
+        $age_n = $age === null ? 0 : max(1, intval(isset($t['age_n']) ? $t['age_n'] : $n));
         return array(
             'key' => 't:' . $id, 'id' => $id, 'ref' => '', 'new' => false, 'seed' => false,
             'name' => isset($t['name']) ? (string) $t['name'] : 'Team ' . $id,
@@ -436,6 +527,9 @@ class RSL_Placement {
             'need' => 0, 'want' => 0, 'given' => 0,
             'order' => $id,
             'units' => array(),
+            // The roster's ages (age0 over age_n0 people; u18_0 known under-18s), and with the units placed so far (team_ages()).
+            'age0' => $age, 'age_n0' => $age_n, 'u18_0' => max(0, intval(isset($t['u18']) ? $t['u18'] : 0)),
+            'age' => $age, 'u18' => max(0, intval(isset($t['u18']) ? $t['u18'] : 0)), 'u18_solo' => 0,
         );
     }
 
@@ -447,7 +541,57 @@ class RSL_Placement {
             'spots' => 0, 'need' => 0, 'want' => 0, 'given' => 0,
             'order' => self::NEW_ORDER + ($division === 'ranked' ? 100000 : 0) + intval(substr($ref, 1)),
             'units' => array(),
+            'age0' => null, 'age_n0' => 0, 'u18_0' => 0, 'age' => null, 'u18' => 0, 'u18_solo' => 0,
         );
+    }
+
+    /**
+     * A team's mean known age and known under-18s, from its roster and the
+     * units placed on it so far. u18_solo counts the under-18s who came on
+     * their own (a unit of one): a roster member or a teenager in a friend
+     * group chose that team or group, so neither is ever a lone under-18.
+     */
+    private static function team_ages($t, $U) {
+        $sum = $t['age0'] === null ? 0.0 : $t['age0'] * $t['age_n0'];
+        $n = $t['age_n0'];
+        $u18 = $t['u18_0'];
+        $solo = 0;
+        foreach ($t['units'] as $ref) {
+            $u = $U[$ref];
+            $sum += $u['age_sum'];
+            $n += $u['age_n'];
+            $u18 += $u['u18_known'];
+            $solo += $u['size'] === 1 && $u['u18_known'] > 0 ? 1 : 0;
+        }
+        $t['age'] = $n ? $sum / $n : null;
+        $t['u18'] = $u18;
+        $t['u18_solo'] = $solo;
+        return $t;
+    }
+
+    /** The club's "no lone under-18" (11 Dec 2026): exactly one known under-18 on the team, who came on their own. */
+    private static function lone($u18, $solo) {
+        return $u18 === 1 && $solo === 1;
+    }
+
+    private static function is_lone($t) {
+        return self::lone($t['u18'], $t['u18_solo']);
+    }
+
+    /**
+     * What unit $u joining team $t does to the lone under-18 count: +1 when it
+     * leaves the team with one (only when another known under-18 is within
+     * reach, so with none placement is as usual), -1 when it gives a lone
+     * under-18 company, else 0.
+     */
+    private static function lone_change($u, $t) {
+        if ($u['u18_known'] < 1) {
+            return 0;
+        }
+        $before = self::is_lone($t) ? 1 : 0;
+        $after = self::lone($t['u18'] + $u['u18_known'], $t['u18_solo'] + ($u['size'] === 1 ? 1 : 0)) ? 1 : 0;
+        $change = $after - $before;
+        return $change > 0 && !$u['u18_mates'] ? 0 : $change;
     }
 
     /** A new team's level, game time and missing positions from its members. */
@@ -481,7 +625,7 @@ class RSL_Placement {
                 }
             }
         }
-        return $t;
+        return self::team_ages($t, $U);
     }
 
     /** The division a unit is pointed at for new teams: its only one, or (either) by level. */
@@ -504,6 +648,8 @@ class RSL_Placement {
      * The cost of unit $u joining team $t, or null when it's not allowed:
      * wrong division, no room, the team said no, or further apart in level
      * than $cap. Rounded so equal options tie exactly (ties: oldest unit).
+     * Age adds age × the years between the unit and the team (both known,
+     * at most age_cap), and lone_u18 × lone_change().
      */
     private static function cost($u, $t, $cap, $s, $keep, $crowd = false) {
         if (!in_array($t['division'], $u['divisions'], true) || $u['size'] > $s['max_roster'] - $t['n']) {
@@ -536,6 +682,13 @@ class RSL_Placement {
         }
         if ($crowd) {
             $c += $w['crowd'] * max(0, $t['n'] - $s['target_roster']);
+        }
+        // Age (club decision, 11 Dec 2026): known ages only, capped, so it can pull a unit at most half a band further.
+        if ($u['age'] !== null && $t['age'] !== null && $w['age'] != 0) {
+            $c += $w['age'] * min(abs($u['age'] - $t['age']), (float) $w['age_cap']);
+        }
+        if ($u['u18_known'] > 0 && $w['lone_u18'] != 0) {
+            $c += $w['lone_u18'] * self::lone_change($u, $t);
         }
         return round($c, 6);
     }
@@ -691,6 +844,7 @@ class RSL_Placement {
             unset($T[$key]['lacks'][$p]);
         }
         $T[$key]['units'][] = $ref;
+        $T[$key] = self::team_ages($T[$key], $U); // the next unit is priced against the team as it is now
     }
 
     /**
@@ -752,9 +906,10 @@ class RSL_Placement {
             if ($k < 1 || !$refs) {
                 continue;
             }
-            // (c) Cut by level; (d) a volunteer captain each; (e) a setter each if possible.
+            // (c) Cut by level, then swaps for age; (d) a volunteer captain each; (e) a setter each if possible.
             $chunks = self::cut($refs, $U, $k, $s);
             $chunks = self::fit_sizes($chunks, $U, $pos, $s);
+            self::age_swaps($chunks, $U, $s);
             self::captain_swaps($chunks, $U, $pos, $s);
             self::setter_swaps($chunks, $U, $pos);
             // (f) Draft teams U1, U2 … / R1 … — the lowest numbers not already taken.
@@ -920,6 +1075,145 @@ class RSL_Placement {
             }
         }
         return $chunks;
+    }
+
+    /**
+     * (c2) Age (club decisions, 11 Dec 2026): new teams of one division swap
+     * units while it lowers what they cost together (chunk_cost(): level,
+     * game time, age, a lone under-18). One unit for one or two whole units
+     * of the same head-count, so sizes never change and no group is split;
+     * locked units are never here. Fixed order, the first swap that helps
+     * each pair of teams, passes until none does (at most 50 swaps a team).
+     * Runs only when someone in these teams has a known age (or a known
+     * under-18) and that weight isn't 0 — so with none it changes nothing,
+     * as before.
+     */
+    private static function age_swaps(&$chunks, $U, $s) {
+        $w = $s['weights'];
+        $k = count($chunks);
+        $ages = false;
+        $u18 = false;
+        // What chunk_cost() reads, flat: size, band, band sum, band count, age, age sum, age count, under-18s, time (0 any, 1 early, 2 late).
+        $P = array();
+        foreach ($chunks as $chunk) {
+            foreach ($chunk as $r) {
+                $u = $U[$r];
+                $ages = $ages || $u['age'] !== null;
+                $u18 = $u18 || $u['u18_known'] > 0;
+                $P[$r] = array($u['size'], $u['band'], $u['band_sum'], $u['band_n'], $u['age'], $u['age_sum'], $u['age_n'], $u['u18_known'], $u['time'] === 'early' ? 1 : ($u['time'] === 'late' ? 2 : 0));
+            }
+        }
+        if ($k < 2 || !(($ages && $w['age'] != 0) || ($u18 && $w['lone_u18'] != 0))) {
+            return;
+        }
+        $w = array((float) $w['gap'], (float) $w['time'], (float) $w['age'], (float) $w['age_cap'], (float) $w['lone_u18']);
+        $cost = array();
+        foreach ($chunks as $i => $chunk) {
+            $cost[$i] = self::chunk_cost($chunk, $P, $w);
+        }
+        $limit = 50 * $k;
+        $swaps = 0;
+        do {
+            $improved = false;
+            for ($i = 0; $i < $k && $swaps < $limit; $i++) {
+                for ($j = 0; $j < $k && $swaps < $limit; $j++) {
+                    if ($i === $j) {
+                        continue;
+                    }
+                    $sets = array(); // one or two whole units of $j by head-count, worked out once for the pair
+                    foreach ($chunks[$i] as $p) {
+                        $size = $P[$p][0];
+                        if (!isset($sets[$size])) {
+                            $sets[$size] = array();
+                            foreach (self::same_heads(array_values($chunks[$j]), $U, $size, 0) as $q) {
+                                if (count($q) <= 2 && !(count($q) === 1 && $i > $j)) { // one for one: tried from the lower team
+                                    $sets[$size][] = $q;
+                                }
+                            }
+                        }
+                        foreach ($sets[$size] as $q) {
+                            if (count($q) === 1 && $P[$q[0]] === $P[$p]) {
+                                continue; // the same in every way that counts: no change
+                            }
+                            $ni = array();
+                            foreach ($chunks[$i] as $r) {
+                                if ($r !== $p) {
+                                    $ni[] = $r;
+                                }
+                            }
+                            $nj = array();
+                            foreach ($chunks[$j] as $r) {
+                                if (!in_array($r, $q, true)) {
+                                    $nj[] = $r;
+                                }
+                            }
+                            foreach ($q as $r) {
+                                $ni[] = $r;
+                            }
+                            $nj[] = $p;
+                            $ci = self::chunk_cost($ni, $P, $w);
+                            $cj = self::chunk_cost($nj, $P, $w);
+                            if ($ci + $cj < $cost[$i] + $cost[$j] - 1e-6) {
+                                $chunks[$i] = $ni;
+                                $chunks[$j] = $nj;
+                                $cost[$i] = $ci;
+                                $cost[$j] = $cj;
+                                $swaps++;
+                                $improved = true;
+                                break 2;
+                            }
+                        }
+                    }
+                }
+            }
+        } while ($improved && $swaps < $limit);
+    }
+
+    /**
+     * What a new team's units cost together, as cost() would price each one
+     * against the team: gap × the level gap and the time clash (both per
+     * person), age × the years from the team's mean known age (per known
+     * age, at most age_cap), and lone_u18 when it has a lone under-18.
+     * $P: age_swaps()'s flat unit figures; $w: gap, time, age, age_cap, lone_u18.
+     */
+    private static function chunk_cost($refs, $P, $w) {
+        $band = 0.0;
+        $people = 0;
+        $age = 0.0;
+        $aged = 0;
+        $u18 = 0;
+        $solo = 0;
+        $early = 0;
+        $late = 0;
+        foreach ($refs as $r) {
+            $x = $P[$r];
+            $band += $x[2];
+            $people += $x[3];
+            $age += $x[5];
+            $aged += $x[6];
+            $u18 += $x[7];
+            $solo += $x[0] === 1 && $x[7] > 0 ? 1 : 0;
+            if ($x[8] === 1) {
+                $early += $x[0];
+            } elseif ($x[8] === 2) {
+                $late += $x[0];
+            }
+        }
+        $band = $people ? $band / $people : 3.0;
+        $age = $aged ? $age / $aged : null;
+        $time = $early > $late ? 1 : ($late > $early ? 2 : 0);
+        $c = self::lone($u18, $solo) ? $w[4] : 0.0;
+        foreach ($refs as $r) {
+            $x = $P[$r];
+            $c += $w[0] * abs($x[1] - $band) * $x[0];
+            if ($x[8] !== 0 && $time !== 0 && $x[8] !== $time) {
+                $c += $w[1] * $x[0];
+            }
+            if ($age !== null && $x[4] !== null) {
+                $c += $w[2] * min(abs($x[4] - $age), $w[3]) * $x[6];
+            }
+        }
+        return $c;
     }
 
     /** The last (or first) single in a run — the one nearest the neighbouring run in level. */
@@ -1231,6 +1525,7 @@ class RSL_Placement {
             foreach ($keys as $i => $key) {
                 $T[$key]['units'] = $chunks[$i];
                 $T[$key]['n'] = self::heads($chunks[$i], $U); // a volunteer may have moved over (both teams stay within min–max)
+                $T[$key] = self::team_ages($T[$key], $U);
                 foreach ($chunks[$i] as $ref) {
                     $assign[$ref]['dest'] = $key;
                 }
@@ -1392,6 +1687,9 @@ class RSL_Placement {
         if ($t['n'] > $s['max_roster']) {
             $flags[] = 'over';
         }
+        if (self::is_lone($t)) {
+            $flags[] = 'lone_u18'; // admin-only
+        }
         return array(
             'ref' => $t['ref'],
             'name' => self::placeholder($t['ref']),
@@ -1465,6 +1763,14 @@ class RSL_Placement {
             $sum['by_division'][$d['division']]['new_teams']++;
             $sum['new_no_captain'] += in_array('needs_captain', $d['flags'], true) ? 1 : 0;
             $sum['new_no_setter'] += in_array('no_setter', $d['flags'], true) ? 1 : 0;
+        }
+        if ($s['age_data']) {
+            // Teams (existing or new) left with a lone under-18: only when someone's age is known, so the summary
+            // of a pool without any is what it was before ages came in. Admin-only.
+            $sum['lone_u18'] = 0;
+            foreach ($T as $t) {
+                $sum['lone_u18'] += ($t['new'] ? (bool) $t['units'] : true) && self::is_lone($t) ? 1 : 0;
+            }
         }
         return $sum;
     }
@@ -1636,6 +1942,11 @@ class RSL_Placement {
      * (RSL_Capacity::season()) and, for a team entered again (0.21.0), how
      * many of last season's players have an invite still waiting (team id =>
      * count, counted in the team's n, so its places are held for them).
+     * Ages (0.31.0, admin-only): each member's age and known under-18 (a
+     * date of birth under 18, or the admin's tick), a unit's mean known age
+     * and u18_known; each team's roster mean known age, age_n, u18 and the
+     * range (age_min, age_max; age_unknown = roster members with no known
+     * age). The same reads for the whole season.
      */
     private static function build($season, $rows) {
         global $wpdb;
@@ -1683,6 +1994,38 @@ class RSL_Placement {
             $groups[$r->group_code !== '' ? 'g:' . $r->group_code : 'u:' . intval($r->user_id)][] = $r;
         }
         $is_under18 = RSL_Free_Agents::under18_for($rows, $season);
+        // Current rosters (with any Treat as under 18 tick on the member's free agent row this season), read
+        // before the units so one date-of-birth read covers the pool and the rosters.
+        $roster = array();
+        foreach ($wpdb->get_results($wpdb->prepare("
+            SELECT m.team_id, m.user_id, p.level, p.years, p.positions, f.under18 AS u18_tick
+            FROM " . RSL_Database::table('team_members') . " m
+            JOIN " . RSL_Database::table('teams') . " t ON t.id = m.team_id
+            LEFT JOIN " . RSL_Database::table('players') . " p ON p.user_id = m.user_id
+            LEFT JOIN " . RSL_Database::table('free_agents') . " f ON f.user_id = m.user_id AND f.season = t.season
+            WHERE t.season = %s AND t.status = 'active' AND m.left_at IS NULL
+        ", $season)) as $m) {
+            $roster[intval($m->team_id)][] = $m;
+        }
+        // Ages (admin-only, 0.31.0): whole years on the day under-18 is judged (RSL_Players::age_date()); null
+        // with no date of birth. Unlike under18_for(), no date of birth is NOT counted as under 18 here: that
+        // would put adults with teenagers. A tick on someone the date of birth says is 18 or over means the
+        // date is wrong, so their age is left unknown.
+        $age_ids = array();
+        foreach ($rows as $r) {
+            $age_ids[] = intval($r->user_id);
+        }
+        foreach ($roster as $list) {
+            foreach ($list as $m) {
+                $age_ids[] = intval($m->user_id);
+            }
+        }
+        $ages = method_exists('RSL_Players', 'ages_map') ? RSL_Players::ages_map($age_ids, $season) : array();
+        $age_of = function ($uid, $tick) use ($ages) {
+            $age = isset($ages[$uid]) ? $ages[$uid] : null;
+            $u18 = ($age !== null && $age < 18) || $tick;
+            return array($u18 && $age !== null && $age >= 18 ? null : $age, $u18);
+        };
         $units = array();
         foreach ($groups as $key => $list) {
             usort($list, function ($a, $b) {
@@ -1699,12 +2042,21 @@ class RSL_Placement {
             $band_sum = 0.0;
             $under18 = 0;
             $code = (string) $list[0]->group_code;
+            $age_sum = 0;
+            $age_n = 0;
+            $u18_known = 0;
             foreach ($list as $r) {
                 $uid = intval($r->user_id);
                 $band = (float) RSL_Free_Agents::band($r, $r);
                 $ids[] = $uid;
                 $band_sum += $band;
-                $members[] = array('user_id' => $uid, 'band' => $band, 'captain_ok' => (bool) intval($r->captain_ok), 'veteran' => $r->years === 'gt3');
+                list($age, $u18) = $age_of($uid, !empty($r->under18));
+                $members[] = array('user_id' => $uid, 'band' => $band, 'captain_ok' => (bool) intval($r->captain_ok), 'veteran' => $r->years === 'gt3', 'age' => $age, 'u18' => $u18);
+                if ($age !== null) {
+                    $age_sum += $age;
+                    $age_n++;
+                }
+                $u18_known += $u18 ? 1 : 0;
                 if (isset($times[$r->time_pref])) {
                     $times[$r->time_pref]++;
                 }
@@ -1752,7 +2104,9 @@ class RSL_Placement {
                 'created_at' => (string) $list[0]->created_at,
                 'locked' => $locked,
                 'group_code' => $code,
-                'under18' => $under18,
+                'under18' => $under18,        // under18_for(): no date of birth counts (browsing privacy); propose() doesn't read it
+                'age' => $age_n ? round($age_sum / $age_n, 1) : null,
+                'u18_known' => $u18_known,    // known under-18s only (placement's lone under-18 rule)
             );
         }
 
@@ -1763,16 +2117,6 @@ class RSL_Placement {
         }
         // The fixtures rating (admin-only placement), as fixtures are made with it.
         $ratings = $ranked && class_exists('RSL_Ratings') ? RSL_Ratings::compute($season, null, 'fixtures') : array();
-        $roster = array();
-        foreach ($wpdb->get_results($wpdb->prepare("
-            SELECT m.team_id, p.level, p.years, p.positions
-            FROM " . RSL_Database::table('team_members') . " m
-            JOIN " . RSL_Database::table('teams') . " t ON t.id = m.team_id
-            LEFT JOIN " . RSL_Database::table('players') . " p ON p.user_id = m.user_id
-            WHERE t.season = %s AND t.status = 'active' AND m.left_at IS NULL
-        ", $season)) as $m) {
-            $roster[intval($m->team_id)][] = $m;
-        }
         // Places held for last season's players (0.21.0): a team entered again counts its rollover invites
         // still waiting, so placement never gives their places to free agents before they answer. Someone
         // also in the pool counts once, as a free agent.
@@ -1803,6 +2147,8 @@ class RSL_Placement {
             }
             $have = array();
             $bands = array();
+            $known = array();
+            $u18 = 0;
             foreach (isset($roster[$id]) ? $roster[$id] : array() as $m) {
                 foreach (array_filter(explode(',', (string) $m->positions)) as $p) {
                     $have[$p] = true;
@@ -1810,6 +2156,11 @@ class RSL_Placement {
                 if ($m->level !== null) {
                     $bands[] = RSL_Free_Agents::band($m);
                 }
+                list($age, $is_u18) = $age_of(intval($m->user_id), !empty($m->u18_tick));
+                if ($age !== null) {
+                    $known[] = $age;
+                }
+                $u18 += $is_u18 ? 1 : 0;
             }
             if ($band === null && $bands) {
                 $band = array_sum($bands) / count($bands);
@@ -1829,6 +2180,13 @@ class RSL_Placement {
                 'pref_time' => $t->pref_time,
                 'lacks' => array_values(array_unique($lacks)),
                 'spots_open' => intval($t->spots_open),
+                // The roster's known ages and under-18s (admin-only; age_min/age_max are for the placement screen).
+                'age' => $known ? round(array_sum($known) / count($known), 3) : null,
+                'age_n' => count($known),
+                'u18' => $u18,
+                'age_min' => $known ? min($known) : null,
+                'age_max' => $known ? max($known) : null,
+                'age_unknown' => (isset($roster[$id]) ? count($roster[$id]) : 0) - count($known),
             );
         }
 
@@ -2007,21 +2365,28 @@ class RSL_Placement {
         if ($sum['new_no_captain']) {
             $lines[] = $plural($sum['new_no_captain'], 'new team') . ' without a volunteer captain';
         }
+        if (!empty($sum['lone_u18'])) {
+            // Admin-only (the placement tab), like every age fact.
+            $lines[] = $plural($sum['lone_u18'], 'team') . ' with one under-18 on their own';
+        }
         return $lines;
     }
 
     /**
      * Everything the season's draft needs in one read: the waiting rows
      * (each with ->band, ->unit_ref, ->unit_size, ->first_name added), units,
-     * teams, team bands, rows by destination, who is on a team already, and
-     * the places (RSL_Capacity::season(), the read the settings came from).
+     * teams, team bands, the rosters' ages (team_ages: id => age_min,
+     * age_max, unknown, u18; admin-only), each waiting person's age and known
+     * under-18 (age_of, u18_of; admin-only), rows by destination, who is on
+     * a team already, and the places (RSL_Capacity::season(), the read the
+     * settings came from).
      */
     private static function state($season) {
         global $wpdb;
         $rows = RSL_Free_Agents::pool($season);
         list($units, $teams, $settings, $list, $places, $returning) = self::build($season, $rows);
         $st = array('season' => $season, 'b' => RSL_Free_Agents::building($season), 's' => $settings, 'places' => $places, 'rows' => $rows, 'units' => array(), 'unit_of' => array(),
-            'row_of' => array(), 'team_band' => array(), 'teams' => array(), 'by_dest' => array(), 'on_team' => array(), 'returning' => $returning);
+            'row_of' => array(), 'team_band' => array(), 'team_ages' => array(), 'age_of' => array(), 'u18_of' => array(), 'teams' => array(), 'by_dest' => array(), 'on_team' => array(), 'returning' => $returning);
         foreach ($units as $u) {
             $st['units'][$u['ref']] = $u;
             foreach ($u['user_ids'] as $uid) {
@@ -2030,6 +2395,7 @@ class RSL_Placement {
         }
         foreach ($teams as $t) {
             $st['team_band'][$t['id']] = $t['band'];
+            $st['team_ages'][$t['id']] = array('age_min' => $t['age_min'], 'age_max' => $t['age_max'], 'unknown' => $t['age_unknown'], 'u18' => $t['u18']);
         }
         foreach ($list as $t) {
             $st['teams'][intval($t->id)] = $t;
@@ -2040,6 +2406,8 @@ class RSL_Placement {
             foreach ($u['members'] as $m) {
                 if ($m['user_id'] === $uid) {
                     $r->band = $m['band'];
+                    $st['age_of'][$uid] = $m['age'];
+                    $st['u18_of'][$uid] = $m['u18'];
                 }
             }
             $r->unit_ref = $u['ref'];
@@ -2122,11 +2490,14 @@ class RSL_Placement {
         }
         foreach ($st['teams'] as $id => $t) {
             if (!empty($st['by_dest']['t:' . $id])) {
-                $out['existing'][] = array('team' => $t, 'n' => intval($t->member_count), 'rows' => $st['by_dest']['t:' . $id]);
+                $rows = $st['by_dest']['t:' . $id];
+                $out['existing'][] = array('team' => $t, 'n' => intval($t->member_count), 'rows' => $rows,
+                    'ages' => self::draft_ages($st, $rows, isset($st['team_ages'][$id]) ? $st['team_ages'][$id] : null));
             }
         }
         foreach (self::draft_refs($st) as $ref) {
-            $out['new'][] = array('ref' => $ref, 'draft' => self::draft_record($st, $ref), 'rows' => $st['by_dest']['n:' . $ref]);
+            $rows = $st['by_dest']['n:' . $ref];
+            $out['new'][] = array('ref' => $ref, 'draft' => self::draft_record($st, $ref), 'rows' => $rows, 'ages' => self::draft_ages($st, $rows, null));
         }
         foreach ($st['by_dest'] as $dest => $rows) {
             if ($dest === 'none') {
@@ -2139,6 +2510,37 @@ class RSL_Placement {
             $out[$item['kind'] === 'blocker' ? 'blockers' : 'warnings'][] = $item['message'];
         }
         return $out;
+    }
+
+    /**
+     * A draft team's ages for the placement screen (admin-only — never shown
+     * to a captain or player): the range of known ages over the roster
+     * ($roster: age_min, age_max, u18 from build(), or null for a new team)
+     * and the people proposed for it, how many of them have no known age,
+     * and lone_u18 — exactly one known under-18 on the team, proposed on
+     * their own (a roster member, or a teenager with friends, chose it).
+     */
+    private static function draft_ages($st, $rows, $roster) {
+        $min = $roster ? $roster['age_min'] : null;
+        $max = $roster ? $roster['age_max'] : null;
+        $u18 = $roster ? intval($roster['u18']) : 0;
+        $solo = 0;
+        $unknown = $roster ? intval($roster['unknown']) : 0;
+        foreach ($rows as $r) {
+            $uid = intval($r->user_id);
+            $age = isset($st['age_of'][$uid]) ? $st['age_of'][$uid] : null;
+            if ($age === null) {
+                $unknown++;
+            } else {
+                $min = $min === null ? $age : min($min, $age);
+                $max = $max === null ? $age : max($max, $age);
+            }
+            if (!empty($st['u18_of'][$uid])) {
+                $u18++;
+                $solo += intval($r->unit_size) === 1 ? 1 : 0;
+            }
+        }
+        return array('age_min' => $min, 'age_max' => $max, 'unknown' => $unknown, 'u18' => $u18, 'lone_u18' => self::lone($u18, $solo));
     }
 
     /**

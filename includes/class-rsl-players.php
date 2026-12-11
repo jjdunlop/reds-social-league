@@ -253,14 +253,35 @@ class RSL_Players {
 
     /** is_under18() for several accounts in one query: user id => bool. */
     public static function under18_map($user_ids, $season = '') {
+        $on = self::age_date($season);
+        $out = array();
+        foreach (self::birth_dates($user_ids) as $id => $dob) {
+            $out[$id] = $dob === '' || self::age_on($dob, $on) < 18;
+        }
+        return $out;
+    }
+
+    /** The day ages are judged on for a season (Y-m-d): the earlier of today and its first night. */
+    public static function age_date($season = '') {
         $on = current_time('Y-m-d');
         $dates = $season !== '' && class_exists('RSL_Free_Agents') && RSL_Seasons::is_valid($season) ? RSL_Free_Agents::dates($season) : null;
         if ($dates && $dates['first_night'] < $on) {
             $on = $dates['first_night'];
         }
+        return $on;
+    }
+
+    /**
+     * Ages for several accounts in one query, on age_date(): user id =>
+     * whole years, or null with no date of birth (unknown — not counted as
+     * under 18, unlike under18_map()). For placement only (0.31.0): an age
+     * is admin-only and never shown to a captain or player.
+     */
+    public static function ages_map($user_ids, $season = '') {
+        $on = self::age_date($season);
         $out = array();
         foreach (self::birth_dates($user_ids) as $id => $dob) {
-            $out[$id] = $dob === '' || self::age_on($dob, $on) < 18;
+            $out[$id] = $dob === '' ? null : self::age_on($dob, $on);
         }
         return $out;
     }
