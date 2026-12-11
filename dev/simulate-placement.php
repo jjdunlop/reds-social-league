@@ -402,6 +402,22 @@ $age_numbers = function ($units, $teams, $rosters, $res) {
         $t_time = $teams_at[$o['dest']]['time'];
         $clash += $u['time'] !== 'any' && $t_time !== 'any' && $u['time'] !== $t_time ? $u['size'] : 0;
     }
+    // Who gets a place, by age (each person's own age; a known under-18 by their tick or date of birth): age
+    // must steer where people go, never whether they get a place.
+    $groups = array();
+    foreach (array('u18', 'a24', 'a35', 'a36', 'unk') as $g) {
+        $groups['pool_' . $g] = 0;
+        $groups['placed_' . $g] = 0;
+    }
+    foreach ($units as $u) {
+        $in = isset($res['units'][$u['ref']]) && $res['units'][$u['ref']]['dest'] !== 'none';
+        foreach ($u['members'] as $m) {
+            $a = $m['age'];
+            $g = $a === null ? 'unk' : ($a < 18 ? 'u18' : ($a <= 24 ? 'a24' : ($a <= 35 ? 'a35' : 'a36')));
+            $groups['pool_' . $g]++;
+            $groups['placed_' . $g] += $in ? 1 : 0;
+        }
+    }
     $spreads = array();
     $spreads_new = array();
     $lone = 0;
@@ -409,16 +425,16 @@ $age_numbers = function ($units, $teams, $rosters, $res) {
     foreach ($teams_at as $key => $t) {
         if ($t['u18'] === 1 && $t['solo'] === 1) {
             $lone++;
-            // Was another known under-18 within reach (a division in common, within 2 bands; or on a roster)? Then the rule could have helped.
+            // Was another known under-18 at their level (a division in common, within RSL_Placement::U18_REACH; or on a roster)? Then the rule could have helped.
             $teen = $t['teen'];
             foreach ($units as $v) {
-                if ($v['ref'] !== $teen['ref'] && $v['u18_known'] && array_intersect($teen['divisions'], $v['divisions']) && abs($teen['band'] - $v['band']) <= 2.0) {
+                if ($v['ref'] !== $teen['ref'] && $v['u18_known'] && array_intersect($teen['divisions'], $v['divisions']) && abs($teen['band'] - $v['band']) <= RSL_Placement::U18_REACH + 1e-9) {
                     $lone_reach++;
                     continue 2;
                 }
             }
             foreach ($teams as $tt) {
-                if ($tt['u18'] && in_array($tt['division'], $teen['divisions'], true) && abs($teen['band'] - $tt['band']) <= 2.0) {
+                if ($tt['u18'] && in_array($tt['division'], $teen['divisions'], true) && abs($teen['band'] - $tt['band']) <= RSL_Placement::U18_REACH + 1e-9) {
                     $lone_reach++;
                     continue 2;
                 }
@@ -438,7 +454,7 @@ $age_numbers = function ($units, $teams, $rosters, $res) {
             $spreads_new[] = $dev / count($known);
         }
     }
-    return array(
+    return $groups + array(
         'spread' => $spreads ? array_sum($spreads) / count($spreads) : null,
         'spread_new' => $spreads_new ? array_sum($spreads_new) / count($spreads_new) : null,
         'lone' => $lone,
@@ -588,6 +604,11 @@ $run = function ($units, $teams, $rosters, $s) use ($own_checks, $shuffle, $age_
         'spread' => $ages['spread'], 'spread_new' => $ages['spread_new'], 'lone' => $ages['lone'], 'lone_reach' => $ages['lone_reach'], 'clash' => $ages['clash'], 'gapmax_ex' => $ages['gapmax_ex'],
         'viol' => count($viol), 'ms' => $ms,
     );
+    foreach ($ages as $k => $v) {
+        if (strpos($k, 'pool_') === 0 || strpos($k, 'placed_') === 0) {
+            $row[$k] = $v;
+        }
+    }
     return array($res, $row, $viol, $same);
 };
 
@@ -645,11 +666,25 @@ foreach ($scenarios as $sc) {
         if ($opt['compare']) {
             $s0 = $s;
             $s0['weights'] = $w_before;
-            list(, $row0, $viol0) = $run($units, $teams, $rosters, $s0);
+            list($res0, $row0, $viol0) = $run($units, $teams, $rosters, $s0);
             foreach ($viol0 as $v) {
                 $viol[] = "(age weights 0) $v";
             }
             $add($tot0, $row0);
+            // How far age moved people in level: each unit placed both ways, its gap to its team with ages
+            // against without (age_most / gap = half a band is as far as age itself pulls anyone).
+            foreach ($res['units'] as $ref => $o) {
+                $o0 = $res0['units'][$ref];
+                if ($o['gap'] === null || $o0['gap'] === null) {
+                    continue;
+                }
+                $more = $o['gap'] - $o0['gap'];
+                $tot['moved_n'] = (isset($tot['moved_n']) ? $tot['moved_n'] : 0) + 1;
+                $tot['moved_05'] = (isset($tot['moved_05']) ? $tot['moved_05'] : 0) + ($more > 0.5 + 1e-9 ? 1 : 0);
+                $tot['moved_10'] = (isset($tot['moved_10']) ? $tot['moved_10'] : 0) + ($more > 1.0 + 1e-9 ? 1 : 0);
+                $tot['moved_max'] = max(isset($tot['moved_max']) ? $tot['moved_max'] : 0, $more);
+                $tot['moved_c05'] = (isset($tot['moved_c05']) ? $tot['moved_c05'] : 0) + ($more < -0.5 - 1e-9 ? 1 : 0);
+            }
         }
         $problems += count($viol);
         $row['viol'] = count($viol);
@@ -741,12 +776,31 @@ if ($compare_lines) {
             $avg_of($b, 'spread'), $avg_of($a, 'spread'), $avg_of($b, 'spread_new'), $avg_of($a, 'spread_new'), $avg_of($b, 'lone'), $avg_of($a, 'lone'),
             $avg_of($b, 'lone_reach'), $avg_of($a, 'lone_reach'), $avg_of($b, 'clash'), $avg_of($a, 'clash'));
     }
+    echo "\nWho gets a place, by age, before → after (% of the people in that group placed, all seeds; asked = % placed on a team they asked for);\n"
+        . "further = of the units placed both ways, % more than half a band / more than a band further from their team's level with ages, and the most;\n"
+        . "closer = % more than half a band closer (both are knock-on moves: one placement on its own is pulled at most half a band)\n";
+    echo sprintf(" %-26s | %-15s | %-15s | %-15s | %-15s | %-15s | %-15s | %s\n", 'scenario', 'under 18', '18–24', '25–35', '36+', 'no birth date', 'asked', 'further | closer');
+    echo str_repeat('-', 137) . "\n";
+    $pct = function ($t, $g) {
+        return empty($t['pool_' . $g]) ? 0.0 : 100 * $t['placed_' . $g] / $t['pool_' . $g];
+    };
+    foreach ($compare_lines as $c) {
+        list($label, $b, $a) = $c;
+        $label = preg_replace('/^Pool of (\d+) free agents/', 'Pool of $1', preg_replace('/, courts tight.*$/', ', courts tight', $label));
+        $cells = array();
+        foreach (array('u18', 'a24', 'a35', 'a36', 'unk') as $g) {
+            $cells[] = sprintf('%5.1f%% → %5.1f%%', $pct($b, $g), $pct($a, $g));
+        }
+        $cells[] = sprintf('%5.1f%% → %5.1f%%', $avg_of($b, 'asked'), $avg_of($a, 'asked'));
+        $cells[] = empty($a['moved_n']) ? '–' : sprintf('%.1f%% / %.1f%%, %.2f | %.1f%%', 100 * $a['moved_05'] / $a['moved_n'], 100 * $a['moved_10'] / $a['moved_n'], $a['moved_max'], 100 * $a['moved_c05'] / $a['moved_n']);
+        echo sprintf(" %-26s | %s\n", $label, implode(' | ', $cells));
+    }
 }
 
 echo "\nplaced = % of free agents given a team; exist/new = people into existing / new teams; gap = |player band − team band| (mean, max)\n";
 echo "asked = of people who asked a team, % placed on one they asked; nocap/noset = new teams without a volunteer captain / a setter\n";
 echo "short = existing teams below the minimum, before → after; u18 = known under-18s in the pool; age± = age spread: each team's mean distance in years\n";
 echo "from its mean known age, over the teams that got free agents (new teams: over new teams only); lone = teams with one known under-18 who came\n";
-echo "on their own (in reach: another known under-18 was within 2 bands, a division in common, so the rule could apply)\n";
+echo "on their own (in reach: another known under-18 was at their level, within half a band, a division in common, so the rule could apply)\n";
 echo "time clash = % of those placed whose early/late wish is against their team's; viol = rule breaks (must be 0); same = identical on a re-run and in another input order\n";
 echo $problems ? "\nPROBLEMS: $problems rule breaks — see the ! lines above\n" : "\nINVARIANTS OK\n";

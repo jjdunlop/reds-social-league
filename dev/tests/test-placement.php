@@ -9,8 +9,9 @@
  * the places held for applications waiting for approval (0.19.0: new teams
  * leave them free, Either players cross when they're all held, an admin's
  * new team past them is kept), locked units, and age (0.31.0: grouped by
- * age as well as level, at most half a band further; no lone under-18 where
- * another is within reach; unknown ages change nothing).
+ * age as well as level, at most half a band further, age and the lone rule
+ * together; age decides where, never whether someone gets a place; no lone
+ * under-18 where another is at their level; unknown ages change nothing).
  *
  *   wp eval-file dev/tests/test-placement.php
  *   php dev/tests/test-placement.php        (standalone — no WordPress needed)
@@ -540,7 +541,7 @@ $check('and most people are placed (' . round(100 * $counts['placed'] / max(1, $
 
 // --- Age (0.31.0, club decisions 11 Dec 2026) ----------------------------------------------------------------
 // Age counts as well as level: up to half a band further for a much better age match (age 0.1 a year, at most
-// 10 years = 1.0 = half a band at gap 2.0). No lone under-18 where another is within reach. Unknown ages: no pull.
+// 10 years = 1.0 = half a band at gap 2.0). No lone under-18 where another is at their level. Unknown ages: no pull.
 $ages_of = function ($res, $units, $ref) {
     $out = array();
     foreach ($units as $u) {
@@ -577,12 +578,27 @@ $res = $run(array($x), array($team(1, 'unranked', 8, 2.5, array('age' => 40)), $
 $check('age pulls a player onto a team 0.4 bands further when the ages are 20 years apart', $dest($res, $x) === 't:2', $dest($res, $x));
 $res = $run(array($x), array($team(1, 'unranked', 8, 2.5, array('age' => 40)), $team(2, 'unranked', 8, 3.3, array('age' => 20))));
 $check('...but not 0.8 bands further (age is worth at most half a band)', $dest($res, $x) === 't:1', $dest($res, $x));
+// Age steers where people go, never whether they get a place (review, 11 Dec 2026: priced against each
+// person's own best team, so nobody is left out for being far from most teams' ages).
 $p = $unit(2.5, array('age' => 40)); $q = $unit(2.9, array('age' => 20));
-$res = $run(array($p, $q), array($team(1, 'unranked', 7, 2.5, array('spots_open' => 1, 'age' => 20))));
-$check('a team with one spot takes a player 0.4 bands off at its age over one at its level 20 years older', $dest($res, $q) === 't:1', $dest($res, $q));
-$q = $unit(3.3, array('age' => 20));
-$res = $run(array($p, $q), array($team(1, 'unranked', 7, 2.5, array('spots_open' => 1, 'age' => 20))));
-$check('...but not one 0.8 bands off', $dest($res, $p) === 't:1', $dest($res, $p));
+$res = $run(array($p, $q), array($team(1, 'unranked', 9, 2.5, array('spots_open' => 1, 'age' => 20))));
+$check('one place left: the player at the team\'s level gets it, 20 years older than the team, over one 0.4 bands off at its age', $dest($res, $p) === 't:1' && $dest($res, $q) === 'none', $dest($res, $p) . ' / ' . $dest($res, $q));
+$res = $run(array($p, $q), array($team(1, 'unranked', 9, 2.5, array('spots_open' => 1, 'age' => 20)), $team(2, 'unranked', 9, 2.5, array('spots_open' => 1, 'age' => 40))));
+$check('...and with a place on a team of their age too, each goes to the team nearer their age', $dest($res, $q) === 't:1' && $dest($res, $p) === 't:2', $dest($res, $q) . ' / ' . $dest($res, $p));
+$teen = $unit(2.5, array('age' => 16)); $adult = $unit(2.5, array('age' => 30)); $pair = $unit(2.5, array('size' => 2, 'ages' => array(16, 30)));
+$res = $run(array($teen, $adult, $pair), array($team(1, 'unranked', 9, 2.5, array('age' => 30))));
+$check('one place left, an under-18 on their own and an adult, both at the team\'s level: the under-18 isn\'t passed over (the earlier sign-up gets it)', $dest($res, $teen) === 't:1' && $dest($res, $adult) === 'none' && $dest($res, $pair) === 'none',
+    $dest($res, $teen) . ' / ' . $dest($res, $adult));
+$adult2 = $unit(2.5, array('age' => 30)); $teen2 = $unit(2.5, array('age' => 16));
+$res = $run(array($teen2, $adult2, $pair), array($team(1, 'unranked', 9, 2.5, array('age' => 30))));
+$check('...and an adult who signed up before an under-18 gets it: sign-up decides, not age', $dest($res, $adult2) === 't:1' && $dest($res, $teen2) === 'none', $dest($res, $adult2) . ' / ' . $dest($res, $teen2));
+// Age and the lone under-18 rule together pull at most half a band (age_most 1.0 at gap 2.0).
+$locked = $unit(2.5, array('age' => 16, 'locked' => 't:2'));
+$t2 = $unit(2.5, array('age' => 16));
+$res = $run(array($locked, $t2), array($team(1, 'unranked', 8, 2.5, array('age' => 30)), $team(2, 'unranked', 8, 2.9, array('age' => 18))));
+$check('an under-18 on their own goes to the team 0.4 bands off where another under-18 is on their own', $dest($res, $t2) === 't:2' && empty($res['teams'][2]['lone_u18']), $dest($res, $t2));
+$res = $run(array($locked, $t2), array($team(1, 'unranked', 8, 2.5, array('age' => 30)), $team(2, 'unranked', 8, 3.4, array('age' => 18))));
+$check('...but not 0.9 bands off: age and the under-18 rule together pull at most half a band', $dest($res, $t2) === 't:1', $dest($res, $t2));
 $x = $unit(2.5, array('age' => 20));
 $res = $run(array($x), array($team(1, 'unranked', 8, 2.5, array('age' => 60)), $team(2, 'unranked', 8, 4.6, array('age' => 20))));
 $check('the widest level gap holds whatever the age', $dest($res, $x) === 't:1', $dest($res, $x));

@@ -18,10 +18,17 @@ Club decisions, 11 Dec 2026, for placing free agents after the deadline:
   level gaps (1.5 filling open spots, 2 for short teams and top-ups) don't
   change.
 - **No lone under-18.** Where it can, placement puts an under-18 who came
-  on their own onto a team with another under-18. With no other under-18
-  close enough in level, they're placed as before. A teenager who came
+  on their own onto a team with another under-18 at their level (within
+  half a band). With none, they're placed as before. A teenager who came
   with friends chose that group, so doesn't count, and nor does an
   under-18 already on a team.
+
+Age and the under-18 rule together pull a placement at most half a band.
+They decide where someone goes, never whether they get a place: each
+person's age is priced against their own best team, so when places run
+short an under-18, or anyone far from most teams' ages, isn't passed over
+for someone of the same level (sign-up order decides, as before). Age
+doesn't count against the team someone asked for.
 
 Only known ages count. An account with no date of birth gets no age pull
 and isn't counted as an under-18 here, since that would put adults with
@@ -37,40 +44,60 @@ admin-only: never in a reason, an email, the captain's browse list or
 anything a player sees. With nobody's age known, placement gives exactly
 the answer it gave before.
 
-The simulator over 15 pretend seasons each of 40, 80 and 120 free agents:
-the mean age spread in a team (distance from its mean age) drops from
-about 4.6 to 3.8 years, teams left with a lone under-18 from 1.5 to 0.7 a
-season, the mean level gap rises by 0.02 bands at most, and no player on
-an existing team is more than 2 bands from it.
+The simulator over 40 pretend seasons each of 40, 80 and 120 free agents
+(and 120 with room for one new team a division), age weights 0 against
+0.31.0:
+
+| Pool | Age spread (years) | Teams with a lone under-18 | Level gap, mean | Under-18s placed | Asked-for team |
+|---|---|---|---|---|---|
+| 40 | 4.85 → 4.47 | 0.88 → 0.72 | 0.34 → 0.34 | 100% → 100% | 46% → 48% |
+| 80 | 4.50 → 3.85 | 1.55 → 0.97 | 0.22 → 0.24 | 100% → 100% | 37% → 39% |
+| 120 | 4.45 → 3.84 | 1.65 → 1.15 | 0.22 → 0.24 | 87% → 86% | 41% → 45% |
+| 120, courts tight | 4.32 → 3.97 | 1.43 → 1.05 | 0.23 → 0.24 | 50% → 50% | 53% → 56% |
+
+Age spread is each team's mean distance from its mean known age. No
+player on an existing team is more than 2 bands from it. One placement is
+pulled at most half a band, but one change moves others: 1.5–3.1% of
+people end up more than half a band further from their team's level than
+without ages and 1.3–2.0% more than half a band closer.
 
 - Dev: weights `age` 0.1 a year up to `age_cap` 10 years (so at most 1.0,
-  half a band at `gap` 2.0) and `lone_u18` 1.0 (`RSL_Placement::weights()`,
-  filter `rsl_placement_weights`). `cost()` adds both: the age term when
-  the unit's and the team's mean known ages are both known, and
-  `lone_change()` (+1 when the placement leaves the team with a lone
-  under-18, only when another known under-18 is within reach: a unit or a
-  roster, a division in common, within `gap_short`; −1 when it gives a
-  lone under-18 company). A team's age and under-18s follow as units join
+  half a band at `gap` 2.0), `lone_u18` 1.0 and `age_most` 1.0
+  (`RSL_Placement::weights()`, filter `rsl_placement_weights`).
+  `age_part()` is the age term (both mean known ages known) plus
+  `lone_u18` × `lone_change()` (+1 when the placement leaves the team with
+  a lone under-18, only when another known under-18 is at their level,
+  `u18_mates`: a unit not held back or a roster of a team with room, a
+  division in common, within `U18_REACH` 0.5 bands; −1 when it gives a
+  lone under-18 company); 0 for a team the unit asked for. `cost()` adds
+  `age_part()` less the unit's floor, at most `age_most`; `fill()` and
+  `top_up()` take the floors from `floors()` each round (the unit's lowest
+  `age_part()` over every team that could still take it: room for it,
+  within `gap_short`), so age moves where a unit goes and never whether
+  it's picked. A team's age and under-18s follow as units join
   (`team_ages()`, from `put()` and `team_profile()`). New teams:
   `age_swaps()` runs after `cut()` and `fit_sizes()`, before the captain
   and setter swaps, trading one unit for one or two of the same head-count
   between a division's new teams while their total `chunk_cost()` (level
-  gap, game time, age, lone under-18) drops; fixed order, the first swap
-  that helps each pair, at most 50 swaps a team, and only when someone
-  there has a known age or under-18 and that weight isn't 0. Top-ups price
-  with `cost()`; the final captain pass is unchanged. `build()` reads ages
-  for the pool and the rosters in one `RSL_Players::ages_map()` call (on
-  `age_date()`, the day `under18_map()` judges on; the roster query also
-  reads each member's tick): members get `age` and `u18`, units `age` and
-  `u18_known`, teams `age`, `age_n`, `u18`, `age_min`, `age_max` and
+  gap, game time, age, lone under-18) drops, never moving a unit more than
+  `age_most` / `gap` bands further from its team's level than the cut left
+  it; fixed order, the first swap that helps each pair, at most 50 swaps a
+  team, and only when someone there has a known age or under-18 and that
+  weight isn't 0. The final captain pass is unchanged. `build()` reads
+  ages for the pool and the rosters in one `RSL_Players::ages_map()` call
+  (on `age_date()`, the day `under18_map()` judges on; the roster query
+  also reads each member's tick): members get `age` and `u18`, units `age`
+  and `u18_known`, teams `age`, `age_n`, `u18`, `age_min`, `age_max` and
   `age_unknown`. The old unit `under18` count is unchanged. `propose()`
   flags a new team `lone_u18`, adds `lone_u18 => true` to an existing
   team's entry and, only when someone's age is known, a `lone_u18` count to
   the summary, so without ages the result is the same, key for key, as
   before. `draft()` gives each team block `ages` (`draft_ages()`).
   `dev/simulate-placement.php` gives its pretend people ages by level and
-  takes `compare` (each seed with the age weights at 0 too), `noage`,
-  `strip` (no dates of birth) and `age=`, `cap=`, `lone=`. No schema change.
+  takes `compare` (each seed with the age weights at 0 too, adding who
+  gets a place by age, the asked-for share and how far people moved),
+  `noage`, `strip` (no dates of birth) and `age=`, `cap=`, `lone=`. No
+  schema change.
 
 ## Order lines named with the year they are for (0.30.0)
 

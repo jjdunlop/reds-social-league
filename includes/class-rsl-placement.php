@@ -65,6 +65,8 @@ class RSL_Placement {
     const POSITIONS = array('setter', 'middle', 'outside', 'opposite', 'libero');
     /** New teams sort after every real team (ties go to the oldest team). */
     const NEW_ORDER = 1000000000;
+    /** "Another under-18 at that level" (club decision, 11 Dec 2026): within half a band. */
+    const U18_REACH = 0.5;
 
     // ------------------------------------------------------------------
     // Weights and words
@@ -92,6 +94,7 @@ class RSL_Placement {
             'age' => 0.1,           // per year between the unit's mean known age and the team's (both known), up to age_cap years
             'age_cap' => 10,        // so age is worth at most 1.0 = half a band of level (club decision, 11 Dec 2026)
             'lone_u18' => 1.0,      // leaving a team with one known under-18 who came on their own (and saved by giving them a second)
+            'age_most' => 1.0,      // the most age and lone_u18 together add over the unit's best team: half a band, as the club decided
             'gap_short' => 2.0,     // widest level gap filling a short team, and topping up with leftovers
             'gap_fill' => 1.5,      // widest level gap filling open spots
         );
@@ -370,20 +373,21 @@ class RSL_Placement {
         foreach ($T as $t) {
             $s['age_data'] = $s['age_data'] || $t['age0'] !== null || $t['u18_0'] > 0;
         }
-        // An under-18 on their own is kept off a team of adults only when another known under-18 is within
-        // reach (a unit or a team's roster, a division in common, within gap_short): else placement is as usual.
+        // An under-18 on their own is kept off a team of adults only when another known under-18 is at their
+        // level (U18_REACH: a unit not held back, or a team with room that has one, a division in common):
+        // else placement is as usual.
         foreach ($U as $ref => $u) {
             if ($u['size'] !== 1 || $u['u18_known'] < 1) {
                 continue;
             }
             foreach ($U as $r2 => $v) {
-                if ($r2 !== $ref && $v['u18_known'] > 0 && array_intersect($u['divisions'], $v['divisions']) && abs($u['band'] - $v['band']) <= $s['gap_short'] + 1e-9) {
+                if ($r2 !== $ref && $v['u18_known'] > 0 && $v['locked'] !== 'none' && array_intersect($u['divisions'], $v['divisions']) && abs($u['band'] - $v['band']) <= self::U18_REACH + 1e-9) {
                     $U[$ref]['u18_mates'] = true;
                     break;
                 }
             }
             foreach ($T as $t) {
-                if ($t['u18_0'] > 0 && in_array($t['division'], $u['divisions'], true) && abs($u['band'] - $t['band']) <= $s['gap_short'] + 1e-9) {
+                if ($t['u18_0'] > 0 && $t['n'] < $s['max_roster'] && in_array($t['division'], $u['divisions'], true) && abs($u['band'] - $t['band']) <= self::U18_REACH + 1e-9) {
                     $U[$ref]['u18_mates'] = true;
                     break;
                 }
@@ -580,9 +584,10 @@ class RSL_Placement {
 
     /**
      * What unit $u joining team $t does to the lone under-18 count: +1 when it
-     * leaves the team with one (only when another known under-18 is within
-     * reach, so with none placement is as usual), -1 when it gives a lone
-     * under-18 company, else 0.
+     * leaves the team with one (only when another known under-18 is at their
+     * level, `u18_mates`, so with none placement is as usual), -1 when it
+     * gives a lone under-18 company (a friend group with a teenager in it
+     * does too), else 0.
      */
     private static function lone_change($u, $t) {
         if ($u['u18_known'] < 1) {
@@ -648,20 +653,14 @@ class RSL_Placement {
      * The cost of unit $u joining team $t, or null when it's not allowed:
      * wrong division, no room, the team said no, or further apart in level
      * than $cap. Rounded so equal options tie exactly (ties: oldest unit).
-     * Age adds age × the years between the unit and the team (both known,
-     * at most age_cap), and lone_u18 × lone_change().
+     * Age and a lone under-18 add age_part() less $floor (the unit's best
+     * team's age_part() this round, from floors()), at most age_most.
      */
-    private static function cost($u, $t, $cap, $s, $keep, $crowd = false) {
-        if (!in_array($t['division'], $u['divisions'], true) || $u['size'] > $s['max_roster'] - $t['n']) {
-            return null;
-        }
-        if ($t['id'] && in_array($t['id'], $u['declined'], true)) {
+    private static function cost($u, $t, $cap, $s, $keep, $crowd = false, $floor = 0.0) {
+        if (!self::fits($u, $t, $cap, $s)) {
             return null;
         }
         $gap = abs($u['band'] - $t['band']);
-        if ($gap > $cap + 1e-9) {
-            return null;
-        }
         $w = $s['weights'];
         $c = $w['gap'] * $gap;
         if ($u['time'] !== 'any' && $t['time'] !== 'any' && $u['time'] !== $t['time']) {
@@ -683,14 +682,88 @@ class RSL_Placement {
         if ($crowd) {
             $c += $w['crowd'] * max(0, $t['n'] - $s['target_roster']);
         }
-        // Age (club decision, 11 Dec 2026): known ages only, capped, so it can pull a unit at most half a band further.
+        // Age and a lone under-18 (club decisions, 11 Dec 2026): what this team adds over the unit's own best
+        // team ($floor, from floors()), at most age_most, so together they pull a unit at most half a band further.
+        $a = self::age_part($u, $t, $s);
+        if ($a != 0 || $floor != 0) {
+            $c += min($a - $floor, (float) $w['age_most']);
+        }
+        return round($c, 6);
+    }
+
+    /** May unit $u join team $t (division, room, the team said no, within $cap in level)? */
+    private static function fits($u, $t, $cap, $s) {
+        if (!in_array($t['division'], $u['divisions'], true) || $u['size'] > $s['max_roster'] - $t['n']) {
+            return false;
+        }
+        if ($t['id'] && in_array($t['id'], $u['declined'], true)) {
+            return false;
+        }
+        return abs($u['band'] - $t['band']) <= $cap + 1e-9;
+    }
+
+    /**
+     * Age and the lone under-18 rule for unit $u joining team $t: age × the
+     * years between them (both known, at most age_cap) plus lone_u18 ×
+     * lone_change(). 0 when nobody's age is known, and for a team the unit
+     * asked for (their request comes first).
+     */
+    private static function age_part($u, $t, $s) {
+        if (empty($s['age_data']) || ($t['id'] && in_array($t['id'], $u['requested'], true))) {
+            return 0.0;
+        }
+        $w = $s['weights'];
+        $c = 0.0;
         if ($u['age'] !== null && $t['age'] !== null && $w['age'] != 0) {
             $c += $w['age'] * min(abs($u['age'] - $t['age']), (float) $w['age_cap']);
         }
         if ($u['u18_known'] > 0 && $w['lone_u18'] != 0) {
             $c += $w['lone_u18'] * self::lone_change($u, $t);
         }
-        return round($c, 6);
+        return $c;
+    }
+
+    /**
+     * Each waiting unit's lowest age_part() over the teams that could still
+     * take it (room for it, within gap_short, in this pass or a later one),
+     * so cost() prices age and a lone under-18 against the unit's own best
+     * team. They steer where a unit goes, never whether it gets a place: an
+     * under-18, or anyone a long way from most teams' ages, isn't passed over
+     * for a place someone else of their level would get. Worked out again
+     * each round, as teams fill. Empty when nobody's age is known.
+     */
+    private static function floors($U, $T, $assign, $order, $s) {
+        $out = array();
+        if (empty($s['age_data'])) {
+            return $out;
+        }
+        $open = array();
+        foreach ($T as $key => $t) {
+            if ($s['max_roster'] - $t['n'] > 0 && ($t['new'] ? (bool) $t['units'] : true)) {
+                $open[] = $key;
+            }
+        }
+        foreach ($order as $ref) {
+            if (isset($assign[$ref])) {
+                continue;
+            }
+            $u = $U[$ref];
+            $min = null;
+            foreach ($open as $key) {
+                $t = $T[$key];
+                if (!self::fits($u, $t, $s['gap_short'], $s)) {
+                    continue;
+                }
+                $a = self::age_part($u, $t, $s);
+                if ($min === null || $a < $min) {
+                    $min = $a;
+                }
+            }
+            if ($min !== null) {
+                $out[$ref] = $min;
+            }
+        }
+        return $out;
     }
 
     /**
@@ -764,6 +837,7 @@ class RSL_Placement {
                     $asking[$key] = $s['gap_fill'];
                 }
             }
+            $floor = self::floors($U, $T, $assign, $order, $s);
             $pick = null;
             foreach ($open as $key => $left) {
                 $t = $T[$key];
@@ -774,7 +848,7 @@ class RSL_Placement {
                     if (isset($assign[$ref]) || $U[$ref]['size'] > $room) {
                         continue;
                     }
-                    $c = self::cost($U[$ref], $t, $cap, $s, $keep);
+                    $c = self::cost($U[$ref], $t, $cap, $s, $keep, false, isset($floor[$ref]) ? $floor[$ref] : 0.0);
                     if ($c === null) {
                         continue;
                     }
@@ -807,7 +881,7 @@ class RSL_Placement {
                     if (!isset($open[$k2]) || $u['size'] > min($s['max_roster'] - $T[$k2]['n'], $open[$k2] + 1)) {
                         continue;
                     }
-                    $c = self::cost($u, $T[$k2], $cap, $s, $keep);
+                    $c = self::cost($u, $T[$k2], $cap, $s, $keep, false, isset($floor[$ref]) ? $floor[$ref] : 0.0);
                     if ($c === null) {
                         continue;
                     }
@@ -1106,10 +1180,18 @@ class RSL_Placement {
         if ($k < 2 || !(($ages && $w['age'] != 0) || ($u18 && $w['lone_u18'] != 0))) {
             return;
         }
+        // No swap moves a unit more than age_most / gap bands (half a band) further from its team's level than
+        // the level cut left it: age and the lone rule pull at most that far, as in cost().
+        $reach = $w['gap'] > 0 ? (float) $w['age_most'] / (float) $w['gap'] : 0.5;
         $w = array((float) $w['gap'], (float) $w['time'], (float) $w['age'], (float) $w['age_cap'], (float) $w['lone_u18']);
         $cost = array();
+        $base = array();
         foreach ($chunks as $i => $chunk) {
             $cost[$i] = self::chunk_cost($chunk, $P, $w);
+            $band = self::chunk_band($chunk, $P);
+            foreach ($chunk as $r) {
+                $base[$r] = abs($P[$r][1] - $band) + $reach + 1e-9;
+            }
         }
         $limit = 50 * $k;
         $swaps = 0;
@@ -1151,6 +1233,15 @@ class RSL_Placement {
                                 $ni[] = $r;
                             }
                             $nj[] = $p;
+                            if (abs($P[$p][1] - self::chunk_band($nj, $P)) > $base[$p]) {
+                                continue;
+                            }
+                            $bi = self::chunk_band($ni, $P);
+                            foreach ($q as $r) {
+                                if (abs($P[$r][1] - $bi) > $base[$r]) {
+                                    continue 2;
+                                }
+                            }
                             $ci = self::chunk_cost($ni, $P, $w);
                             $cj = self::chunk_cost($nj, $P, $w);
                             if ($ci + $cj < $cost[$i] + $cost[$j] - 1e-6) {
@@ -1176,6 +1267,16 @@ class RSL_Placement {
      * age, at most age_cap), and lone_u18 when it has a lone under-18.
      * $P: age_swaps()'s flat unit figures; $w: gap, time, age, age_cap, lone_u18.
      */
+    private static function chunk_band($refs, $P) {
+        $sum = 0.0;
+        $n = 0;
+        foreach ($refs as $r) {
+            $sum += $P[$r][2];
+            $n += $P[$r][3];
+        }
+        return $n ? $sum / $n : 3.0;
+    }
+
     private static function chunk_cost($refs, $P, $w) {
         $band = 0.0;
         $people = 0;
@@ -1476,6 +1577,7 @@ class RSL_Placement {
                         $open[$key] = $s['gap_short'];
                     }
                 }
+                $floor = self::floors($U, $T, $assign, $order, $s);
                 foreach ($order as $ref) {
                     if (isset($assign[$ref])) {
                         continue;
@@ -1487,7 +1589,7 @@ class RSL_Placement {
                         if ($home_only && $t['division'] !== $h) {
                             continue;
                         }
-                        $c = self::cost($u, $t, $s['gap_short'], $s, array(), true);
+                        $c = self::cost($u, $t, $s['gap_short'], $s, array(), true, isset($floor[$ref]) ? $floor[$ref] : 0.0);
                         if ($c === null) {
                             continue;
                         }
