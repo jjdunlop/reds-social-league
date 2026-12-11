@@ -6,6 +6,72 @@ nights, automatic fixtures, results, ratings and ladders, referees and a
 live scoreboard, and team balances. Still to come: the sub list and
 finals (see `CLAUDE.md`).
 
+## Placement groups people by age (0.31.0)
+
+Club decisions, 11 Dec 2026, for placing free agents after the deadline:
+
+- **Age as well as level.** Placement groups people by age as well as
+  level. Age can pull someone onto a team up to half a band further away
+  in level when the age match is much better: a 20-year-old goes to a team
+  0.4 bands off whose players are around 20 rather than one at their level
+  whose players are around 40, but not to one 0.8 bands off. The widest
+  level gaps (1.5 filling open spots, 2 for short teams and top-ups) don't
+  change.
+- **No lone under-18.** Where it can, placement puts an under-18 who came
+  on their own onto a team with another under-18. With no other under-18
+  close enough in level, they're placed as before. A teenager who came
+  with friends chose that group, so doesn't count, and nor does an
+  under-18 already on a team.
+
+Only known ages count. An account with no date of birth gets no age pull
+and isn't counted as an under-18 here, since that would put adults with
+teenagers (the captain's browse list still treats them as under 18, to
+keep them hidden). The admin's *Treat as under 18* tick counts as a known
+under-18; when that account's date of birth says 18 or over, its age is
+left unknown.
+
+On the Placement tab each proposed team, existing or new, shows the range
+of known ages ("Ages 19–24, 1 unknown") and a *1 under 18 on their own*
+pill when it has one, and the summary counts those teams. Ages are
+admin-only: never in a reason, an email, the captain's browse list or
+anything a player sees. With nobody's age known, placement gives exactly
+the answer it gave before.
+
+The simulator over 15 pretend seasons each of 40, 80 and 120 free agents:
+the mean age spread in a team (distance from its mean age) drops from
+about 4.6 to 3.8 years, teams left with a lone under-18 from 1.5 to 0.7 a
+season, the mean level gap rises by 0.02 bands at most, and no player on
+an existing team is more than 2 bands from it.
+
+- Dev: weights `age` 0.1 a year up to `age_cap` 10 years (so at most 1.0,
+  half a band at `gap` 2.0) and `lone_u18` 1.0 (`RSL_Placement::weights()`,
+  filter `rsl_placement_weights`). `cost()` adds both: the age term when
+  the unit's and the team's mean known ages are both known, and
+  `lone_change()` (+1 when the placement leaves the team with a lone
+  under-18, only when another known under-18 is within reach: a unit or a
+  roster, a division in common, within `gap_short`; −1 when it gives a
+  lone under-18 company). A team's age and under-18s follow as units join
+  (`team_ages()`, from `put()` and `team_profile()`). New teams:
+  `age_swaps()` runs after `cut()` and `fit_sizes()`, before the captain
+  and setter swaps, trading one unit for one or two of the same head-count
+  between a division's new teams while their total `chunk_cost()` (level
+  gap, game time, age, lone under-18) drops; fixed order, the first swap
+  that helps each pair, at most 50 swaps a team, and only when someone
+  there has a known age or under-18 and that weight isn't 0. Top-ups price
+  with `cost()`; the final captain pass is unchanged. `build()` reads ages
+  for the pool and the rosters in one `RSL_Players::ages_map()` call (on
+  `age_date()`, the day `under18_map()` judges on; the roster query also
+  reads each member's tick): members get `age` and `u18`, units `age` and
+  `u18_known`, teams `age`, `age_n`, `u18`, `age_min`, `age_max` and
+  `age_unknown`. The old unit `under18` count is unchanged. `propose()`
+  flags a new team `lone_u18`, adds `lone_u18 => true` to an existing
+  team's entry and, only when someone's age is known, a `lone_u18` count to
+  the summary, so without ages the result is the same, key for key, as
+  before. `draft()` gives each team block `ages` (`draft_ages()`).
+  `dev/simulate-placement.php` gives its pretend people ages by level and
+  takes `compare` (each seed with the age weights at 0 too), `noage`,
+  `strip` (no dates of birth) and `age=`, `cap=`, `lone=`. No schema change.
+
 ## Order lines named with the year they are for (0.30.0)
 
 Club decision, 11 Dec 2026. From Club Manager 2.3.2 every new order line
