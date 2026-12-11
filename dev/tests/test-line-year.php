@@ -191,6 +191,7 @@ try {
     $run_end = RSL_Rego::rego_valid_until($R, $today);
     $chain = $run_end ? $after($run_end, '+1 day') : '';
     $got = $ask('', $loose_item($YEAR), $cart_line($YEAR), $loose_order($R));
+    $got_chain = $got;
     $check('...chained after a running rego (two years of regos added by hand): the year of the 12 months from the day after it ends, as grant() starts it',
         $first && $second && $chain > $after($today, '+1 year') && $got === RSL_Rego::yearly_year($chain) && $got !== RSL_Rego::yearly_year($today), var_export($got, true) . ' from ' . $chain);
     $got = $ask('1999', $loose_item($YEAR), $cart_line($YEAR), $loose_order($U));
@@ -201,6 +202,17 @@ try {
     wp_set_current_user($was_user);
     $check('...no customer on the order yet (the block checkout makes its lines first), or no order: the person signed in',
         $chain !== '' && $no_customer === RSL_Rego::yearly_year($chain) && $no_order === RSL_Rego::yearly_year($chain), var_export(array($no_customer, $no_order), true));
+    wp_set_current_user($R);
+    $cust_wins = $ask('', $loose_item($YEAR), $cart_line($YEAR), $loose_order($U));
+    wp_set_current_user($was_user);
+    $check('...an order with a customer: the customer\'s regos, never those of the person signed in',
+        $cust_wins === RSL_Rego::yearly_year($today) && $cust_wins !== RSL_Rego::yearly_year($chain), var_export($cust_wins, true));
+    // What grant() really does for that purchase (it adds a third rego, so this comes after every check that reads the chain).
+    $bought = RSL_Rego::grant($R, array('source' => 'purchase', 'note' => 'Lytest purchase'));
+    $bought_row = $bought ? RSL_Rego::get($bought) : null;
+    $check('...and grant() for the purchase starts the rego on a day whose 12 months fall mostly in that same year',
+        $bought_row && $bought_row->start_date === $chain && $got_chain === RSL_Rego::yearly_year($bought_row->start_date),
+        var_export(array($got_chain, $bought_row ? $bought_row->start_date : null), true));
 
     // ---------------------------------------------------------------- the filter: a team top-up
     $topup_cart = array(RSL_Payments::CART_KEY => array('team_id' => $T, 'user_id' => $U, 'amount' => 25));
@@ -219,11 +231,32 @@ try {
     // The Club Manager only ever passes order lines: these are the league's own guard, called directly.
     $got = array(RSL_Rego::order_line_year('keep', 'not a line', array(), null), RSL_Rego::order_line_year('', null), RSL_Rego::order_line_year('keep', new stdClass(), array(), null));
     $check('anything that isn\'t an order line: the year as it came', $got === array('keep', '', 'keep'), var_export($got, true));
+    // The league only answers: it never writes a line's meta (the Club Manager keeps the year).
+    $meta_of = function ($item) {
+        return wp_json_encode(array_map(function ($m) { return $m->get_data(); }, $item->get_meta_data()));
+    };
+    $untouched = array();
+    foreach (array(
+        'season' => array($loose_item($SEASON, array(RSL_Rego::SEASON_META => $S_META)), $cart_line($SEASON, array(RSL_Rego::CART_SEASON => $S))),
+        'yearly' => array($loose_item($YEAR), $cart_line($YEAR)),
+        'top-up' => array($loose_item($TOPUP, array('_rsl_topup_team' => $T)), $cart_line($TOPUP, $topup_cart)),
+        'other' => array($loose_item($OTHER), $cart_line($OTHER)),
+    ) as $kind => $pair) {
+        $before = $meta_of($pair[0]);
+        RSL_Rego::order_line_year('', $pair[0], $pair[1], $o);
+        if ($meta_of($pair[0]) !== $before) {
+            $untouched[] = $kind;
+        }
+    }
+    $check('order_line_year() writes no meta on any line (season, yearly, top-up, other)', $untouched === array(), implode(', ', $untouched));
 
     // ---------------------------------------------------------------- the product screen's words
     $rule = function ($product_id, $words = '') { return apply_filters('murvc_order_line_year_rule', $words, $product_id); };
     $got = array($rule($SEASON), $rule($YEAR), $rule($TOPUP));
     $check('the product screen\'s words for the season rego, the yearly rego and the team top-up', $got === array('the season registered for (set by the Social League)',
+        'the year most of its 12 months fall in (set by the Social League)', 'the team\'s season (set by the Social League)'), var_export($got, true));
+    $got = array(RSL_Rego::order_line_year_rule('keep', $SEASON), RSL_Rego::order_line_year_rule('keep', $YEAR), RSL_Rego::order_line_year_rule('keep', $TOPUP));
+    $check('...its own words for its three products even when other words came in', $got === array('the season registered for (set by the Social League)',
         'the year most of its 12 months fall in (set by the Social League)', 'the team\'s season (set by the Social League)'), var_export($got, true));
     $got = array($rule($OTHER), $rule($OTHER, 'keep'), RSL_Rego::order_line_year_rule('keep', 0));
     $check('...another product keeps the words it came with', $got === array('', 'keep', 'keep'), var_export($got, true));
@@ -258,6 +291,9 @@ try {
             && $ht->get_name() === $title($TOPUP) && $ho->get_name() === $title($OTHER), $desc($hs) . ' | ' . $desc($ht));
     } else {
         $prio = has_action('woocommerce_checkout_create_order_line_item', array($CM, 'name_line'));
+        if ($prio === false && defined($CM . '::PRIORITY')) {
+            $prio = intval(constant($CM . '::PRIORITY')); // registered some other way: its own constant
+        }
         $check('the Club Manager names lines after the league writes its line meta (its hook above 10)', $prio !== false && $prio > 10, var_export($prio, true));
         $check('...a season rego line: the season\'s year in front of the product\'s name, and as the line\'s meta', $named($hs, $SEASON, $yr($S)), $desc($hs));
         $check('...a yearly rego line: the year most of its 12 months fall in', $named($hy, $YEAR, RSL_Rego::yearly_year($today)), $desc($hy));
@@ -274,8 +310,9 @@ try {
         $sources .= (string) file_get_contents($file);
     }
     $sources .= (string) file_get_contents(RSL_PLUGIN_DIR . 'reds-social-league.php');
+    // No name is set on anything; a name is read only from a product in the two admin product pickers ($p, $product).
     $check('no league file sets or reads an order line\'s name (it picks out its lines by product and meta)', $sources !== ''
-        && strpos($sources, '$item->set_name(') === false && strpos($sources, '$item->get_name(') === false && strpos($sources, 'order_item_name') === false);
+        && strpos($sources, '->set_name(') === false && !preg_match('/\$(?!p\b|product\b)\w+->get_name\(/', $sources) && strpos($sources, 'order_item_name') === false);
 } catch (Throwable $thrown) {
     $fails++;
     echo 'FAIL: threw ' . get_class($thrown) . ': ' . $thrown->getMessage() . ' (line ' . $thrown->getLine() . ")\n";
