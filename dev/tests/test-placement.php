@@ -8,7 +8,9 @@
  * words, the same answer every time (and in any input order), the places,
  * the places held for applications waiting for approval (0.19.0: new teams
  * leave them free, Either players cross when they're all held, an admin's
- * new team past them is kept), locked units.
+ * new team past them is kept), locked units, and age (0.31.0: grouped by
+ * age as well as level, at most half a band further; no lone under-18 where
+ * another is within reach; unknown ages change nothing).
  *
  *   wp eval-file dev/tests/test-placement.php
  *   php dev/tests/test-placement.php        (standalone — no WordPress needed)
@@ -40,7 +42,10 @@ $check = function ($label, $ok, $detail = '') use (&$fails) {
 };
 $S = array('min_roster' => 7, 'target_roster' => 8, 'new_team_target' => 8, 'max_roster' => 10, 'gap_fill' => 1.5, 'gap_short' => 2.0, 'capacity' => array('unranked' => null, 'ranked' => null));
 $seq = 0;
-/** A unit: $o overrides any field; 'size', 'captain' (the first member volunteers), 'veteran', 'bands' (per member) shape the members. */
+/**
+ * A unit: $o overrides any field; 'size', 'captain' (the first member volunteers), 'veteran', 'bands' (per member) shape the members;
+ * 'ages' (per member, null = no date of birth) and 'ticks' (per member: an admin's Treat as under 18) too. 'age' alone = everyone that age.
+ */
 $unit = function ($band, $o = array()) use (&$seq) {
     $seq++;
     $size = isset($o['size']) ? $o['size'] : 1;
@@ -48,7 +53,8 @@ $unit = function ($band, $o = array()) use (&$seq) {
     $members = array();
     for ($i = 0; $i < $size; $i++) {
         $ids[] = $seq * 10 + $i;
-        $members[] = array('user_id' => $seq * 10 + $i, 'band' => isset($o['bands'][$i]) ? $o['bands'][$i] : $band, 'captain_ok' => $i === 0 && !empty($o['captain']), 'veteran' => $i === 0 && !empty($o['veteran']));
+        $members[] = array('user_id' => $seq * 10 + $i, 'band' => isset($o['bands'][$i]) ? $o['bands'][$i] : $band, 'captain_ok' => $i === 0 && !empty($o['captain']), 'veteran' => $i === 0 && !empty($o['veteran']))
+            + (isset($o['ages']) ? array('age' => $o['ages'][$i]) : array()) + (!empty($o['ticks'][$i]) ? array('u18' => true) : array());
     }
     $base = array(
         'ref' => 'u' . $seq, 'user_ids' => $ids, 'lead_user_id' => $ids[0], 'size' => $size, 'band' => $band, 'members' => $members,
@@ -56,7 +62,7 @@ $unit = function ($band, $o = array()) use (&$seq) {
         'captain_ok' => !empty($o['captain']), 'captain_user_id' => !empty($o['captain']) ? $ids[0] : 0,
         'requested' => array(), 'declined' => array(), 'created_at' => gmdate('Y-m-d H:i:s', 3660000000 + $seq * 60), 'locked' => '',
     );
-    return array_merge($base, array_diff_key($o, array('size' => 1, 'captain' => 1, 'veteran' => 1, 'bands' => 1)));
+    return array_merge($base, array_diff_key($o, array('size' => 1, 'captain' => 1, 'veteran' => 1, 'bands' => 1, 'ages' => 1, 'ticks' => 1)));
 };
 $team = function ($id, $division, $n, $band, $o = array()) {
     return array_merge(array('id' => $id, 'name' => "Team $id", 'division' => $division, 'n' => $n, 'band' => $band, 'pref_time' => 'any', 'lacks' => array(), 'spots_open' => 0), $o);
@@ -363,8 +369,8 @@ $res = $run(array($l), array($team(1, 'ranked', 7, 2.5)));
 $check('an admin\'s move is honoured as made (blockers() catch a wrong division)', $dest($res, $l) === 't:1');
 
 // --- Same answer every time ----------------------------------------------------------------------------------
-/** A random pool: groups, mixed divisions, volunteers, setters, requests, a few no's and admin moves. */
-$random_pool = function ($n, $seed) use ($unit, $team) {
+/** A random pool: groups, mixed divisions, volunteers, setters, requests, a few no's and admin moves; $ages: ages too (a few unknown, a few under 18, a few ticked). */
+$random_pool = function ($n, $seed, $ages = false) use ($unit, $team) {
     mt_srand($seed);
     $bands = array(1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0);
     $teams = array();
@@ -408,6 +414,22 @@ $random_pool = function ($n, $seed) use ($unit, $team) {
         }
         $units[] = $unit($o['band'], $o);
         $people += $size;
+    }
+    if ($ages) {
+        // Drawn after the pool, so the pool itself is the same with or without ages.
+        foreach ($units as $k => $u) {
+            $lead = mt_rand(15, 50);
+            foreach ($u['members'] as $m => $member) {
+                $units[$k]['members'][$m]['age'] = mt_rand(1, 100) <= 6 ? null : max(15, $lead + mt_rand(-3, 3));
+                if (mt_rand(1, 100) <= 2) {
+                    $units[$k]['members'][$m]['u18'] = true;
+                }
+            }
+        }
+        foreach ($teams as $k => $t) {
+            $teams[$k]['age'] = mt_rand(1, 10) === 1 ? null : mt_rand(18, 40);
+            $teams[$k]['u18'] = mt_rand(1, 6) === 1 ? 1 : 0;
+        }
     }
     return array($units, $teams);
 };
@@ -515,6 +537,174 @@ foreach (array(20, 40, 60, 80, 120) as $n) {
 }
 $check('the rules hold over ' . $counts['runs'] . ' random pools (groups whole, divisions, no\'s, maximum, new teams 7–10, volunteers, places, held places, locks)', !$broken, implode(' | ', array_slice($broken, 0, 8)));
 $check('and most people are placed (' . round(100 * $counts['placed'] / max(1, $counts['players'])) . '%)', $counts['placed'] > 0.6 * $counts['players']);
+
+// --- Age (0.31.0, club decisions 11 Dec 2026) ----------------------------------------------------------------
+// Age counts as well as level: up to half a band further for a much better age match (age 0.1 a year, at most
+// 10 years = 1.0 = half a band at gap 2.0). No lone under-18 where another is within reach. Unknown ages: no pull.
+$ages_of = function ($res, $units, $ref) {
+    $out = array();
+    foreach ($units as $u) {
+        if (in_array($u['ref'], $res['new_teams'][$ref]['unit_refs'], true)) {
+            foreach ($u['members'] as $m) {
+                $out[] = isset($m['age']) ? $m['age'] : (isset($u['age']) ? $u['age'] : null);
+            }
+        }
+    }
+    sort($out);
+    return $out;
+};
+$strip = function ($units, $teams) {
+    foreach ($units as $k => $u) {
+        unset($units[$k]['age']);
+        foreach ($u['members'] as $m => $member) {
+            unset($units[$k]['members'][$m]['age'], $units[$k]['members'][$m]['u18']);
+        }
+    }
+    foreach ($teams as $k => $t) {
+        unset($teams[$k]['age'], $teams[$k]['age_n'], $teams[$k]['u18']);
+    }
+    return array($units, $teams);
+};
+$young = $unit(2.5, array('age' => 20)); $old = $unit(2.5, array('age' => 40));
+$pair = array($team(1, 'unranked', 7, 2.5, array('spots_open' => 1, 'age' => 40)), $team(2, 'unranked', 7, 2.5, array('spots_open' => 1, 'age' => 20)));
+$res = $run(array($young, $old), $pair);
+list($su, $st) = $strip(array($young, $old), $pair);
+$plain = $run($su, $st);
+$check('two teams of the same level: each takes the player nearer its age', $dest($res, $young) === 't:2' && $dest($res, $old) === 't:1', $dest($res, $young) . ' / ' . $dest($res, $old));
+$check('...where without ages the older team takes the earlier sign-up', $dest($plain, $young) === 't:1' && $dest($plain, $old) === 't:2');
+$x = $unit(2.5, array('age' => 20));
+$res = $run(array($x), array($team(1, 'unranked', 8, 2.5, array('age' => 40)), $team(2, 'unranked', 8, 2.9, array('age' => 20))));
+$check('age pulls a player onto a team 0.4 bands further when the ages are 20 years apart', $dest($res, $x) === 't:2', $dest($res, $x));
+$res = $run(array($x), array($team(1, 'unranked', 8, 2.5, array('age' => 40)), $team(2, 'unranked', 8, 3.3, array('age' => 20))));
+$check('...but not 0.8 bands further (age is worth at most half a band)', $dest($res, $x) === 't:1', $dest($res, $x));
+$p = $unit(2.5, array('age' => 40)); $q = $unit(2.9, array('age' => 20));
+$res = $run(array($p, $q), array($team(1, 'unranked', 7, 2.5, array('spots_open' => 1, 'age' => 20))));
+$check('a team with one spot takes a player 0.4 bands off at its age over one at its level 20 years older', $dest($res, $q) === 't:1', $dest($res, $q));
+$q = $unit(3.3, array('age' => 20));
+$res = $run(array($p, $q), array($team(1, 'unranked', 7, 2.5, array('spots_open' => 1, 'age' => 20))));
+$check('...but not one 0.8 bands off', $dest($res, $p) === 't:1', $dest($res, $p));
+$x = $unit(2.5, array('age' => 20));
+$res = $run(array($x), array($team(1, 'unranked', 8, 2.5, array('age' => 60)), $team(2, 'unranked', 8, 4.6, array('age' => 20))));
+$check('the widest level gap holds whatever the age', $dest($res, $x) === 't:1', $dest($res, $x));
+
+list($units, $teams) = $random_pool(60, 777);
+$plain = RSL_Placement::propose($units, $teams, $S);
+$unknown = $units;
+foreach ($unknown as $k => $u) {
+    foreach ($u['members'] as $m => $member) {
+        $unknown[$k]['members'][$m]['age'] = null;
+    }
+}
+$blank_teams = $teams;
+foreach ($blank_teams as $k => $t) {
+    $blank_teams[$k]['age'] = null;
+    $blank_teams[$k]['u18'] = 0;
+}
+$res = RSL_Placement::propose($unknown, $blank_teams, $S);
+$check('nobody\'s date of birth known: exactly the answer without ages', serialize($res) === serialize($plain) && !isset($res['summary']['lone_u18']));
+
+$mixed = array();
+for ($i = 0; $i < 16; $i++) {
+    $mixed[] = $unit(2.0, array('age' => $i % 2 ? 40 : 20));
+}
+$res = $run($mixed, array());
+$plain = $run($strip($mixed, array())[0], array());
+$by_age = count($res['new_teams']) === 2;
+foreach (array_keys($res['new_teams']) as $ref) {
+    $by_age = $by_age && count(array_unique($ages_of($res, $mixed, $ref))) === 1;
+}
+$check('new teams from one level and two ages come out one age each', $by_age, json_encode(array_map(function ($r) use ($ages_of, $res, $mixed) { return $ages_of($res, $mixed, $r); }, array_keys($res['new_teams']))));
+$check('...where without ages each is half and half (cut by sign-up)', count(array_unique($ages_of($plain, $mixed, 'U1'))) === 2);
+$spread = array();
+foreach (array(true, false) as $with) {
+    mt_srand(31);
+    $pool = array();
+    for ($i = 0; $i < 32; $i++) {
+        $pool[] = $unit(2.0 + 0.5 * mt_rand(0, 1), array('age' => mt_rand(18, 45)));
+    }
+    $res = $run($with ? $pool : $strip($pool, array())[0], array());
+    $dev = 0.0;
+    foreach (array_keys($res['new_teams']) as $ref) {
+        $list = $ages_of($res, $pool, $ref);
+        $mean = array_sum($list) / count($list);
+        foreach ($list as $a) {
+            $dev += abs($a - $mean) / count($list);
+        }
+    }
+    $spread[] = $dev / max(1, count($res['new_teams']));
+}
+$check('new teams from a pool aged 18–45 at two levels: the age spread in a team drops by at least a third (' . round($spread[1], 1) . ' → ' . round($spread[0], 1) . ' years)', $spread[0] < 0.67 * $spread[1]);
+
+$teens = array();
+$pool = array();
+for ($i = 0; $i < 16; $i++) {
+    $u = $unit(2.0, $i === 1 || $i === 11 ? array('ticks' => array(true)) : array());
+    $pool[] = $u;
+    if ($i === 1 || $i === 11) {
+        $teens[] = $u;
+    }
+}
+$res = $run($pool, array());
+$plain = $run($strip($pool, array())[0], array());
+$check('two under-18s on their own at one level end on the same new team', $dest($res, $teens[0]) === $dest($res, $teens[1]) && $res['summary']['lone_u18'] === 0, $dest($res, $teens[0]) . ' / ' . $dest($res, $teens[1]));
+$check('...where without that they\'d be on different teams', $dest($plain, $teens[0]) !== $dest($plain, $teens[1]));
+$a = $unit(2.5, array('ticks' => array(true))); $b = $unit(2.5, array('ticks' => array(true))); $c = $unit(2.5);
+$two_short = array($team(1, 'unranked', 6, 2.5), $team(2, 'unranked', 6, 2.5));
+$res = $run(array($a, $b, $c), $two_short);
+$check('two under-18s filling short teams end on the same team', $dest($res, $a) === $dest($res, $b) && $dest($res, $c) !== $dest($res, $a) && empty($res['teams'][1]['lone_u18']) && empty($res['teams'][2]['lone_u18']),
+    $dest($res, $a) . ' / ' . $dest($res, $b) . ' / ' . $dest($res, $c));
+$t = $unit(2.5, array('ticks' => array(true)));
+$res = $run(array($t), array($team(1, 'unranked', 8, 2.5), $team(2, 'unranked', 8, 2.6, array('u18' => 1))));
+$check('an under-18 on their own goes to a team that has an under-18 on its roster (0.1 bands further)', $dest($res, $t) === 't:2' && empty($res['teams'][2]['lone_u18']), $dest($res, $t));
+$solo = $unit(2.5, array('age' => 16));
+$teams1 = array($team(1, 'unranked', 6, 2.5), $team(2, 'unranked', 6, 3.0));
+$res = $run(array($solo), $teams1);
+$plain = $run($strip(array($solo), $teams1)[0], $strip(array($solo), $teams1)[1]);
+$check('one under-18 with no other anywhere is placed as usual', $dest($res, $solo) === $dest($plain, $solo) && $dest($res, $solo) === 't:1', $dest($res, $solo));
+$check('...and the team is flagged, and counted', !empty($res['teams'][1]['lone_u18']) && $res['summary']['lone_u18'] === 1 && empty($plain['teams'][1]['lone_u18']));
+$alone = array_merge(array($unit(2.0, array('age' => 16))), $singles(7, 2.0, array('age' => 30)));
+$res = $run($alone, array());
+$check('a new team with one under-18 on their own is flagged too', isset($res['new_teams']['U1']) && in_array('lone_u18', $res['new_teams']['U1']['flags'], true) && $res['summary']['lone_u18'] === 1);
+$g = $unit(2.5, array('size' => 2, 'ages' => array(16, 24)));
+$res = $run(array($g), array($team(1, 'unranked', 6, 2.5, array('age' => 25))));
+$check('a teenager who came with a friend isn\'t a lone under-18', $dest($res, $g) === 't:1' && empty($res['teams'][1]['lone_u18']) && $res['summary']['lone_u18'] === 0);
+$res = $run(array_merge(array($unit(2.0, array('size' => 2, 'ages' => array(16, 22)))), $singles(6, 2.0, array('age' => 22))), array());
+$check('...nor on a new team', isset($res['new_teams']['U1']) && !in_array('lone_u18', $res['new_teams']['U1']['flags'], true));
+$res = $run($singles(2, 2.5), array($team(1, 'unranked', 6, 2.5, array('u18' => 1))));
+$check('an under-18 already on a team\'s roster isn\'t one placement left there alone', empty($res['teams'][1]['lone_u18']) && $res['summary']['lone_u18'] === 0);
+$nodob = $unit(2.5, array('ages' => array(null)));
+$res = $run(array($nodob), array($team(1, 'unranked', 6, 2.5)));
+$check('no date of birth: not counted as an under-18 here (that would put adults with teenagers)', empty($res['teams'][1]['lone_u18']) && empty($res['summary']['lone_u18']));
+
+list($units, $teams) = $random_pool(80, 4343, true);
+$one = RSL_Placement::propose($units, $teams, $S);
+$three = RSL_Placement::propose($shuffle($units), $shuffle($teams), $S);
+$check('with ages: the same answer in any input order', serialize($one) === serialize($three));
+$broken = array();
+foreach (array(20, 40, 80, 120) as $n) {
+    for ($i = 1; $i <= 6; $i++) {
+        list($units, $teams) = $random_pool($n, $n * 100 + $i + 50, true);
+        $s = $S;
+        if ($i % 3 === 0) {
+            $s['capacity'] = array('unranked' => mt_rand(2, 8), 'ranked' => mt_rand(2, 8));
+        }
+        $res = RSL_Placement::propose($units, $teams, $s);
+        foreach (RSL_Placement::violations($units, $teams, $s, $res) as $v) {
+            $broken[] = "pool $n/$i: $v";
+        }
+        foreach ($res['units'] as $ref => $o) {
+            if (preg_match('/\bage|under.?18|\byear/i', $o['reason'])) {
+                $broken[] = "pool $n/$i: $ref's reason mentions age: {$o['reason']}";
+            }
+        }
+    }
+}
+$check('with ages: the rules hold over 24 random pools, and no reason mentions age', !$broken, implode(' | ', array_slice($broken, 0, 8)));
+list($units, $teams) = $random_pool(120, 98, true);
+$t0 = microtime(true);
+RSL_Placement::propose($units, $teams, $S);
+$ms = (microtime(true) - $t0) * 1000;
+$check('120 free agents with ages placed in well under a second (' . round($ms, 1) . ' ms)', $ms < 1000);
 
 // --- Capacity of the engine ------------------------------------------------------------------------------------------
 list($units, $teams) = $random_pool(120, 99);
